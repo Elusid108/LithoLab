@@ -178,7 +178,7 @@ function wireSlot(
   side: WireSide,
 ): PlanVertex[] | null {
   const pocket = ensureCcw(pocketIn)
-  const w = channelWidth - 0.8
+  const w = channelWidth - 1
   if (w < 1.2 || pocket.length < 3) return null
   const dir =
     side === 'bottom' ? { x: 0, y: -1 } : side === 'top' ? { x: 0, y: 1 } : side === 'left' ? { x: -1, y: 0 } : { x: 1, y: 0 }
@@ -203,7 +203,8 @@ function wireSlot(
     const i = ranked[r]!.i
     const p = pocket[i]!
     // Tangent over a longer chord so tiny edges do not give a noisy direction.
-    const span = Math.max(1, Math.floor(n / 120))
+    // Polygons with few corners use the edge itself.
+    const span = n < 24 ? 0 : Math.max(1, Math.floor(n / 120))
     const a = pocket[(i - span + n) % n]!
     const c = pocket[(i + 1 + span) % n]!
     const len = Math.hypot(c.x - a.x, c.y - a.y)
@@ -220,7 +221,7 @@ function wireSlot(
     const ok = probes.every(
       (pt) =>
         pointInPoly(pt, backerOuter) &&
-        minEdgeDistance(pt, backerOuter) > 0.25 &&
+        minEdgeDistance(pt, backerOuter) > 0.2 &&
         !pointInPoly(pt, sight) &&
         minEdgeDistance(pt, sight) > 0.3,
     )

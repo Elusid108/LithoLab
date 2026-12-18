@@ -1,4 +1,4 @@
-import './style.css'
+import { lithoBridge } from './bridge'
 import {
   ColorDistanceComputation,
   createDefaultGenInstruction,
@@ -146,7 +146,7 @@ function renderPalettePreview(parsed: PalettePreviewEntry[]): void {
     d.style.height = '20px'
     d.style.borderRadius = '4px'
     d.style.background = p.cssColor
-    d.style.border = '1px solid #444'
+    d.style.border = '1px solid #d9d4d7'
     d.style.flexShrink = '0'
     sw.appendChild(d)
   }
@@ -818,13 +818,6 @@ function setExportButtonsEnabled(enabled: boolean): void {
   const btnStl = $('btnDownloadStl') as HTMLButtonElement | null
   if (!btnStl) return
   btnStl.disabled = !enabled
-  if (enabled) {
-    btnStl.style.background = '#00d26a'
-    btnStl.style.color = '#000'
-  } else {
-    btnStl.style.background = '#333'
-    btnStl.style.color = '#888'
-  }
 }
 
 function invalidatePreviews(): void {
@@ -1329,6 +1322,7 @@ function drawLayer(layer: PhotoLayer | MaskLayer, isMask: boolean, c: CanvasRend
 }
 
 function render(showGizmos = true, cIn?: CanvasRenderingContext2D): void {
+  if (!cIn) lithoBridge.onChange?.()
   const c = cIn ?? requireCtx()
   const cvs = requireCanvas()
   c.clearRect(0, 0, cvs.width, cvs.height)
@@ -1351,7 +1345,7 @@ function render(showGizmos = true, cIn?: CanvasRenderingContext2D): void {
     if (showGizmos) {
       c.save()
       setTransform(state.mask, c)
-      c.strokeStyle = 'rgba(255,255,255,0.35)'
+      c.strokeStyle = 'rgba(37,31,36,0.35)'
       c.lineWidth = 1
       c.strokeRect(-state.mask.w / 2, -state.mask.h / 2, state.mask.w, state.mask.h)
       c.restore()
@@ -1365,11 +1359,11 @@ function render(showGizmos = true, cIn?: CanvasRenderingContext2D): void {
     c.save()
     setTransform(active, c)
 
-    c.strokeStyle = '#00d26a'
+    c.strokeStyle = '#6b2457'
     c.lineWidth = 2
     c.strokeRect(-active.w / 2, -active.h / 2, active.w, active.h)
 
-    c.fillStyle = '#00d26a'
+    c.fillStyle = '#6b2457'
     const hw = active.w / 2
     const hh = active.h / 2
     const s = HANDLE_SIZE
@@ -1767,6 +1761,90 @@ function mapExportStlProgress(p: StlProgress): void {
     ui.update(pct, 'Compressing ZIP…', `${Math.round(t * 100)}%`)
   }
 }
+
+export interface LithoOutline {
+  /** Photo opening (mask) loops, mm, y down, origin at the silhouette's top-left. */
+  outerPolygonMm: PolygonSet
+  /** Lithophane outer edge (mask + border). */
+  silhouettePolygonMm: PolygonSet
+  widthMm: number
+  heightMm: number
+  border: number
+  /** Total printed thickness of the lithophane. */
+  thickness: number
+  name: string
+  hasPhoto: boolean
+}
+
+/** Vector outline of the lithophane as it will print. Works before a photo is loaded. */
+export function getLithoOutline(): LithoOutline | null {
+  syncExportSettingsFromInputs()
+  const borderXY = Math.max(0, state.export.border)
+  const destW = state.export.width
+  const destH = state.export.height
+  if (!(destW > 0) || !(destH > 0)) return null
+  let maskInitial: PolygonSet
+  if (state.mask.loaded && state.mask.polygon && state.mask.trimW > 0 && state.mask.trimH > 0) {
+    maskInitial = transformPolygonSet(state.mask.polygon, {
+      a: destW / state.mask.trimW,
+      b: 0,
+      c: 0,
+      d: destH / state.mask.trimH,
+      tx: 0,
+      ty: 0,
+    })
+  } else {
+    maskInitial = [
+      [
+        { x: 0, y: 0 },
+        { x: destW, y: 0 },
+        { x: destW, y: destH },
+        { x: 0, y: destH },
+      ],
+    ]
+  }
+  maskInitial = decimatePolygonSet(maskInitial, STL_POLYGON_MAX_VERTS)
+  const classified = classifyPolygonLoops(maskInitial)
+  const outerInitial = classified.outers.length > 0 ? classified.outers : maskInitial
+  let silhouetteRaw =
+    borderXY > 0
+      ? offsetPolygonSet(outerInitial, borderXY, {
+          maxGrid: 2048,
+          smoothIters: 4,
+          cellSize: Math.max(borderXY / 12, 1e-6),
+        })
+      : outerInitial
+  if (silhouetteRaw.length === 0) silhouetteRaw = outerInitial
+  silhouetteRaw = decimatePolygonSet(silhouetteRaw, STL_POLYGON_MAX_VERTS)
+  const sBounds = polygonBounds(silhouetteRaw)
+  const plate = readInputFloat('inpPlateThickness', DEFAULT_VALUE_PLATE_THICKNESS)
+  const layers = readInputInt('inpLayerCount', DEFAULT_VALUE_COLOR_LAYER_NUMBER)
+  const layerT = readInputFloat('inpLayerThickness', DEFAULT_VALUE_COLOR_PIXEL_LAYER_THICKNESS)
+  const texMax = readInputFloat('inpMaxThickness', DEFAULT_VALUE_TEXTURE_MAX_THICKNESS)
+  return {
+    outerPolygonMm: shiftPolygonSet(outerInitial, -sBounds.minX, -sBounds.minY),
+    silhouettePolygonMm: shiftPolygonSet(silhouetteRaw, -sBounds.minX, -sBounds.minY),
+    widthMm: Math.max(0.001, sBounds.maxX - sBounds.minX),
+    heightMm: Math.max(0.001, sBounds.maxY - sBounds.minY),
+    border: borderXY,
+    thickness: plate + layers * layerT + Math.max(texMax, state.export.borderHeightMm),
+    name: lithophaneName(),
+    hasPhoto: state.photo.loaded,
+  }
+}
+
+/** Masked photo at lithophane size, for the 3D preview. Null until a photo is loaded. */
+export function getLithoArtwork(): { canvas: HTMLCanvasElement; widthMm: number; heightMm: number } | null {
+  const scene = buildRectifiedScene()
+  if (!scene) return null
+  return { canvas: scene.composite, widthMm: scene.widthMm, heightMm: scene.heightMm }
+}
+
+export function lithoPreviewsReady(): boolean {
+  return state.pixelData != null
+}
+
+export { exportDownload, generateLayers }
 
 async function generateLayers(opts?: { saveToLibrary?: boolean }): Promise<void> {
   if (!state.photo.loaded) {
@@ -2848,6 +2926,7 @@ async function collectPackInput(): Promise<PackProjectInput> {
     palette: currentPaletteJson,
     photo,
     mask,
+    lightbox: lithoBridge.getLightbox?.(),
   }
 }
 
@@ -2944,6 +3023,7 @@ async function applyUnpackedProject(unpacked: UnpackedProject): Promise<void> {
 
   invalidatePreviews()
   render()
+  lithoBridge.setLightbox?.(json.lightbox)
 }
 
 async function exportProject(): Promise<void> {
@@ -3158,15 +3238,11 @@ async function exportDownload(): Promise<void> {
     extraFiles['originals/original-masked.png'] = await canvasToPngBlob(
       state.pixelData.rectifiedComposite,
     )
-
-    // #region agent log
-    {
-      const extraSizes: Record<string, number> = {}
-      for (const [name, blob] of Object.entries(extraFiles)) extraSizes[name] = blob.size
-      const mem = (performance as unknown as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory
-      fetch('http://127.0.0.1:7504/ingest/af4d1295-d9ac-45c3-99c1-28f04c301803',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'ffb977'},body:JSON.stringify({sessionId:'ffb977',runId:'post-fix',hypothesisId:'H5',location:'main.ts:exportDownload:beforeMeshes',message:'export extras packed; starting mesh build',data:{widthMm:state.pixelData.widthMm,heightMm:state.pixelData.heightMm,colorW:state.pixelData.stlColorImage?.width??null,colorH:state.pixelData.stlColorImage?.height??null,texW:state.pixelData.stlTextureImage?.width??null,texH:state.pixelData.stlTextureImage?.height??null,pixelSizeMm:state.export.pixelSizeMm,colorPixelWidth:gen.colorPixelWidth,texturePixelWidth:gen.texturePixelWidth,extraSizes,extraTotal:Object.values(extraSizes).reduce((a,b)=>a+b,0),heapUsed:mem?.usedJSHeapSize??null,heapLimit:mem?.jsHeapSizeLimit??null},timestamp:Date.now()})}).catch(()=>{});
+    if (lithoBridge.extraExportFiles) {
+      ui.update(20, 'Building frame and laser files…', '')
+      Object.assign(extraFiles, await lithoBridge.extraExportFiles())
     }
-    // #endregion
+
 
     ui.update(35, 'Building meshes…', '')
     const paletteJson = JSON.stringify(currentPaletteJson)

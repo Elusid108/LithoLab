@@ -43,6 +43,8 @@ export interface ProjectJsonV1 {
   export: ProjectExportSettings
   generation: ProjectGenerationSettings
   palette: PaletteJson
+  /** Frame, layer stack and light panel settings (added in v3.0; absent in older projects). */
+  lightbox?: unknown
 }
 
 export interface PackProjectInput {
@@ -53,6 +55,7 @@ export interface PackProjectInput {
   palette: PaletteJson
   photo: { blob: Blob; pose: LayerPoseSnapshot } | null
   mask: { blob: Blob; pose: LayerPoseSnapshot } | null
+  lightbox?: unknown
 }
 
 export interface UnpackedProject {
@@ -73,6 +76,7 @@ export async function packProjectZip(input: PackProjectInput): Promise<Blob> {
     generation: input.generation,
     palette: input.palette,
   }
+  if (input.lightbox !== undefined) json.lightbox = input.lightbox
 
   if (input.photo) {
     const ext = extForImageBlob(input.photo.blob)

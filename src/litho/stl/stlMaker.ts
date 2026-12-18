@@ -27,15 +27,8 @@ export interface StlProgress {
 
 export type ProgressFn = (p: StlProgress) => void
 
-function finishStl(mesh: BinaryStlBuilder, label: string): Uint8Array {
-  // #region agent log
-  const _dbgMem = (performance as unknown as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory
-  fetch('http://127.0.0.1:7504/ingest/af4d1295-d9ac-45c3-99c1-28f04c301803',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'ffb977'},body:JSON.stringify({sessionId:'ffb977',runId:'post-fix',hypothesisId:'H1',location:'stlMaker.ts:concatFacets:before',message:'finalizing binary STL',data:{label,triangleCount:mesh.triangleCount,estBytes:84+mesh.triangleCount*50,heapUsed:_dbgMem?.usedJSHeapSize??null,heapLimit:_dbgMem?.jsHeapSizeLimit??null},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
+function finishStl(mesh: BinaryStlBuilder, _label: string): Uint8Array {
   const stl = mesh.toUint8Array()
-  // #region agent log
-  fetch('http://127.0.0.1:7504/ingest/af4d1295-d9ac-45c3-99c1-28f04c301803',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'ffb977'},body:JSON.stringify({sessionId:'ffb977',runId:'post-fix',hypothesisId:'H1',location:'stlMaker.ts:concatFacets:after',message:'binary STL written',data:{label,triangleCount:mesh.triangleCount,stlBytes:stl.byteLength,heapUsed:_dbgMem?.usedJSHeapSize??null},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   return stl
 }
 
@@ -385,11 +378,6 @@ export async function buildZip(
   checkAbort()
 
   onProgress?.({ phase: 'zip', current: 0, total: 100 })
-  // #region agent log
-  const _dbgZipMem = (performance as unknown as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } }).memory
-  const _dbgZipFiles = Object.keys(zip.files)
-  fetch('http://127.0.0.1:7504/ingest/af4d1295-d9ac-45c3-99c1-28f04c301803',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'ffb977'},body:JSON.stringify({sessionId:'ffb977',runId:'post-fix',hypothesisId:'H2',location:'stlMaker.ts:buildZip:beforeGenerate',message:'starting JSZip generateAsync',data:{fileCount:_dbgZipFiles.length,files:_dbgZipFiles,heapUsed:_dbgZipMem?.usedJSHeapSize??null,heapLimit:_dbgZipMem?.jsHeapSizeLimit??null},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   const zipBlob = await zip.generateAsync({ type: 'blob' }, (metadata) => {
     onProgress?.({
       phase: 'zip',
@@ -397,9 +385,6 @@ export async function buildZip(
       total: 100,
     })
   })
-  // #region agent log
-  fetch('http://127.0.0.1:7504/ingest/af4d1295-d9ac-45c3-99c1-28f04c301803',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'ffb977'},body:JSON.stringify({sessionId:'ffb977',runId:'post-fix',hypothesisId:'H2',location:'stlMaker.ts:buildZip:afterGenerate',message:'JSZip generateAsync finished',data:{zipBytes:zipBlob.size,heapUsed:_dbgZipMem?.usedJSHeapSize??null},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   return zipBlob
 }
 
