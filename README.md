@@ -1,5 +1,5 @@
 # LithoLab Web
-> A browser-based generator that transforms 2D images into multi-filament, full-color 3D printable lithophanes with integrated AI tooling.
+> A browser-based generator that transforms 2D images into multi-filament, full-color 3D printable lithophanes, plus the frame, edge-lit acrylic light panel and backer to turn them into a light box.
 
 ## Overview
 LithoLab Web bridges the gap between digital images and physical 3D printing by enabling the creation of full-color, multi-layered lithophanes directly in the browser. It processes 2D images into palette-quantized color layers and grayscale texture depth maps, calculating the precise geometric facets needed for 3D extrusion. By providing an interactive canvas, users can align, mask, and preview their designs before generating the final meshes. The system outputs a comprehensive ZIP archive containing layer-specific STL files (plate, border, colors, texture), preview PNGs, and filament swapping instructions, removing the complexity of manual 3D modeling for color lithophanes.
@@ -42,6 +42,18 @@ Pushes to `main` automatically deploy to GitHub Pages. The site is served at `/L
 
 ## Palette tips
 The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-layer filament definitions. Only Cyan, Magenta, Yellow, and White are active by default; the others (Matte Sakura Pink, Black, Matte Dark Brown, Matte Latte Brown, Beige) are ready to turn on in **Manage Palette**. Uncalibrated catalog stubs (name-only entries without layer data) are filtered out on load, import, and export. Set **Max colors** to match your AMS slot count, or `0` to use all active filaments at once.
+
+## v3.0.0 changes
+LithoLab now builds the whole light box, not just the lithophane. BorderBuilder (the frame generator) is merged in and a light panel section is new.
+
+* **Layer sidebar UI:** the left column lists the stack front to back (Frame, Front glass, Lithophane, Light panel, LED channel, Backer). Pick a layer to edit it on the right; the centre shows the lithophane editor, a 3D view (Assembled / Exploded / Only this layer) or the laser file preview.
+* **Stack-aware frame:** the frame follows the lithophane outline (or a rectangle, hexagon, octagon or circle around it). The rabbet is stepped for the front glass, the lithophane, the light panel with an LED strip channel all the way round, and a press-fit backer. Moulding size grows automatically when the stack needs it.
+* **Automatic tolerances:** Tight / Standard / Loose fit sets the per-side gaps for printed parts, laser-cut sheet and the backer, plus depth slack. Every value can be overridden. Laser kerf is compensated on cut outlines.
+* **Edge-lit light panel:** DXF (R12, mm) and SVG with a `CUT` layer (red) and a `SCORE` layer (blue). Grid spacing defaults to 2 mm; square grid, diagonal or dots, edge margin, optional denser-toward-centre scoring.
+* **More parts:** front glass outline as DXF/SVG, backer / light blocker as STL (with a plinth that lifts the panel to the LEDs and a wire slot).
+* **One download:** `Download all files` adds `stl/frame.stl`, `stl/backer.stl`, `laser/*.dxf|svg` and `assembly.txt` to the lithophane zip. Frame and light panel settings are saved in the `.litholab` project.
+* **Workers:** frame, backer and scoring geometry run in a web worker next to the existing quantize and STL workers.
+* `npm run check:geom` runs the frame and stack geometry self-checks.
 
 ## v2.7.0 changes
 * **Import progress overlay:** Photo and mask file picks, history restore, preset masks, and project/library loads show the standard progress popup while the image converter runs (read → format check → HEIC/HEIF conversion when needed → decode/orientation → canvas-safe JPEG/PNG → preview). The bar advances by real stages and yields so it can paint before WASM/canvas work.

@@ -5,7 +5,9 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>LithoLab</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap" rel="stylesheet" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet" />
   </head>
   <body>
     <!-- Progress Overlay -->
@@ -23,7 +25,7 @@
     <div id="aiPromptOverlay">
       <div class="prompt-box">
         <h3 id="aiModalTitle">✨ Generate Image</h3>
-        <p style="font-size: 12px; color: #aaa; margin-bottom: 15px" id="aiModalDesc">Describe the image you want to create.</p>
+        <p style="font-size: 12px; color: var(--ink-2); margin-bottom: 15px" id="aiModalDesc">Describe the image you want to create.</p>
         <textarea id="aiPromptInput" placeholder="E.g., A cute cat..."></textarea>
         <input type="hidden" id="aiMode" value="photo" />
         <div id="aiMaskTypeSection" class="ai-mask-type-section" hidden>
@@ -77,8 +79,8 @@
     <!-- Settings Overlay -->
     <div id="settingsOverlay">
       <div class="prompt-box">
-        <h3>⚙️ Settings</h3>
-        <p style="font-size: 12px; color: #aaa; margin-bottom: 15px">Configure your API Key to enable AI features.</p>
+        <h3>Settings</h3>
+        <p style="font-size: 12px; color: var(--ink-2); margin-bottom: 15px">Configure your API Key to enable AI features.</p>
         <div class="input-group" style="text-align: left">
           <label>Google AI Studio API Key</label>
           <input type="password" id="apiKeyInput" class="text-input" placeholder="Paste your API Key here..." />
@@ -219,12 +221,11 @@
       </div>
     </div>
 
-    <div class="app-container">
-      <!-- SIDEBAR -->
-      <div class="sidebar">
+    <div class="shell" id="shell" data-layer="litho" data-view="editor">
+      <header class="topbar">
         <div class="app-brand">
-          <svg xmlns="http://www.w3.org/2000/svg" width="28" height="28" viewBox="0 0 100 100" style="flex-shrink: 0;">
-            <rect width="100" height="100" rx="22" fill="#1e1e1e" />
+          <svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 100 100" aria-hidden="true">
+            <rect width="100" height="100" rx="22" fill="#251f24" />
             <rect x="20" y="55" width="60" height="25" rx="6" fill="#FFEB3B" opacity="0.95" />
             <rect x="20" y="40" width="45" height="25" rx="6" fill="#E91E63" opacity="0.95" />
             <rect x="20" y="25" width="30" height="25" rx="6" fill="#00BCD4" opacity="0.95" />
@@ -233,18 +234,61 @@
           <span class="app-brand-name">LithoLab</span>
           <span id="appVersion" class="app-version"></span>
         </div>
-        <div class="header-row">
-          <h3>1. Upload Assets</h3>
-          <button type="button" class="settings-btn" onclick="openSettings()">⚙️ Settings</button>
-        </div>
-        <div class="header-project-actions">
-          <button type="button" class="settings-btn" onclick="openLibrary()">Library</button>
-          <button type="button" class="settings-btn" onclick="exportProject()">Export</button>
-          <button type="button" class="settings-btn" onclick="triggerProjectImport()">Import</button>
+        <div class="topbar-actions">
+          <button type="button" class="tb-btn" onclick="openLibrary()">Library</button>
+          <button type="button" class="tb-btn" onclick="triggerProjectImport()">Open project</button>
+          <button type="button" class="tb-btn" onclick="exportProject()">Save project</button>
+          <button type="button" class="tb-btn" onclick="openSettings()">Settings</button>
           <input type="file" id="projectImportInput" accept=".litholab,application/zip" hidden />
         </div>
+      </header>
 
-        <div class="sidebar-scroll">
+      <nav class="layers" aria-label="Layers">
+        <p class="eyebrow">Layers, front to back</p>
+        <div id="layerNav" class="layer-list"></div>
+        <dl id="stackSummary" class="stack-summary"></dl>
+      </nav>
+
+      <main class="stage">
+        <div class="stage-bar">
+          <div id="viewTabs" class="seg" role="tablist"></div>
+          <span id="stageStatus" class="stage-status" role="status"></span>
+        </div>
+        <div id="viewEditor" class="stage-view view-editor">
+          <div class="canvas-area">
+            <canvas id="editorCanvas" width="800" height="600"></canvas>
+          </div>
+          <div class="output-section">
+            <div class="preview-grid">
+              <div class="channel-card"><h4>Combined colour preview</h4><canvas id="colorPreviewCanvas"></canvas></div>
+              <div class="channel-card"><h4>Texture preview</h4><canvas id="texturePreviewCanvas"></canvas></div>
+            </div>
+          </div>
+        </div>
+        <div id="view3d" class="stage-view view-3d">
+          <div id="viewerHost" class="viewer-host"></div>
+          <p id="viewerEmpty" class="stage-empty">Building the frame…</p>
+        </div>
+        <div id="viewLaser" class="stage-view view-laser">
+          <div id="laserPreview" class="laser-preview"></div>
+          <div class="laser-legend">
+            <span><i class="lg cut"></i>CUT layer (red): cut through</span>
+            <span id="laserLegendScore"><i class="lg score"></i>SCORE layer (blue): light engrave</span>
+            <span id="laserSize"></span>
+          </div>
+        </div>
+      </main>
+
+      <aside class="props">
+        <div class="props-head">
+          <span id="propsSwatch" class="swatch"></span>
+          <div>
+            <h2 id="propsTitle">Lithophane</h2>
+            <p id="propsSub"></p>
+          </div>
+        </div>
+        <div class="props-scroll">
+          <section class="panel" data-panel="litho">
         <div class="control-section">
           <div class="upload-grid">
             <div class="upload-card">
@@ -263,18 +307,18 @@
                   aria-label="Generate with AI"
                 >✨</button>
                 <input type="file" id="photoInput" accept="image/*,image/heic,image/heif,.heic,.heif" />
-                <button id="dl-photo" class="dl-btn" onclick="downloadSource('photo')" title="Download Generated Image">⬇️</button>
+                <button id="dl-photo" class="dl-btn" onclick="downloadSource('photo')" title="Download Generated Image">↓</button>
               </div>
               <div id="activeGeneratedPhotoContainer" style="display: none; margin-top: 8px">
-                <p style="font-size: 11px; color: #aaa; margin: 0 0 4px 0">Last AI-generated photo preview.</p>
-                <span id="generatedPhotoNameDisplay" style="color: #888; font-size: 11px"></span>
+                <p style="font-size: 11px; color: var(--ink-2); margin: 0 0 4px 0">Last AI-generated photo preview.</p>
+                <span id="generatedPhotoNameDisplay" style="color: var(--ink-3); font-size: 11px"></span>
                 <div style="display: flex; align-items: flex-start; gap: 8px; margin-top: 6px">
                   <img
                     id="generatedPhotoPreview"
                     alt=""
                     hidden
-                    style="max-width: 100%; max-height: 120px; border-radius: 4px; border: 1px solid #444" />
-                  <button type="button" id="btnDownloadGeneratedPhoto" class="dl-btn" title="Download with suggested name">⬇️</button>
+                    style="max-width: 100%; max-height: 120px; border-radius: 4px; border: 1px solid var(--line)" />
+                  <button type="button" id="btnDownloadGeneratedPhoto" class="dl-btn" title="Download with suggested name">↓</button>
                 </div>
               </div>
               <div class="strip-scroller">
@@ -306,18 +350,18 @@
                   aria-label="Generate Mask AI"
                 >✨</button>
                 <input type="file" id="maskInput" accept="image/*,image/heic,image/heif,.heic,.heif" />
-                <button id="dl-mask" class="dl-btn" onclick="downloadSource('mask')" title="Download Generated Mask">⬇️</button>
+                <button id="dl-mask" class="dl-btn" onclick="downloadSource('mask')" title="Download Generated Mask">↓</button>
               </div>
               <div id="activeGeneratedMaskContainer" style="display: none; margin-top: 8px">
-                <p style="font-size: 11px; color: #aaa; margin: 0 0 4px 0">Last AI-generated mask preview.</p>
-                <span id="generatedMaskNameDisplay" style="color: #888; font-size: 11px"></span>
+                <p style="font-size: 11px; color: var(--ink-2); margin: 0 0 4px 0">Last AI-generated mask preview.</p>
+                <span id="generatedMaskNameDisplay" style="color: var(--ink-3); font-size: 11px"></span>
                 <div style="display: flex; align-items: flex-start; gap: 8px; margin-top: 6px">
                   <img
                     id="generatedMaskPreview"
                     alt=""
                     hidden
-                    style="max-width: 100%; max-height: 120px; border-radius: 4px; border: 1px solid #444" />
-                  <button type="button" id="btnDownloadGeneratedMask" class="dl-btn" title="Download with suggested name">⬇️</button>
+                    style="max-width: 100%; max-height: 120px; border-radius: 4px; border: 1px solid var(--line)" />
+                  <button type="button" id="btnDownloadGeneratedMask" class="dl-btn" title="Download with suggested name">↓</button>
                 </div>
               </div>
               <div class="strip-scroller">
@@ -331,7 +375,7 @@
                   <input type="number" id="inpMaskMaxThickness" class="dim-input" step="0.01" min="0" value="0.4" />
                 </div>
               </div>
-              <p style="font-size: 11px; color: #888; margin: 4px 0 0 0">
+              <p style="font-size: 11px; color: var(--ink-3); margin: 4px 0 0 0">
                 Extra height for grayscale in the mask. Photo min/max thickness are unchanged.
               </p>
             </div>
@@ -340,7 +384,7 @@
 
         <!-- Section 2: Edit Controls -->
         <div class="control-section">
-          <h3>2. Edit & Arrange</h3>
+          <h3>Edit &amp; arrange</h3>
           <div class="layer-select">
             <div class="layer-btn disabled" id="btn-mask" onclick="selectLayer('mask')">Edit Mask</div>
             <div class="layer-btn active" id="btn-photo" onclick="selectLayer('photo')">Edit Photo</div>
@@ -355,7 +399,7 @@
 
         <!-- Section 3: Settings -->
         <div class="control-section">
-          <h3>3. Lithophane Settings</h3>
+          <h3>Lithophane settings</h3>
 
           <div class="dim-row">
             <div class="dim-group">
@@ -389,21 +433,21 @@
               <input type="number" id="inpBorderOverlap" class="dim-input" step="0.01" min="0" value="0.4" onchange="onBorderOverlapChange()" />
             </div>
           </div>
-          <p style="font-size: 11px; color: #888; margin: -4px 0 8px 0">Border height is Z-thickness of the white ring. Overlap shifts the ring inward to close gaps; width stays the same.</p>
+          <p style="font-size: 11px; color: var(--ink-3); margin: -4px 0 8px 0">Border height is Z-thickness of the white ring. Overlap shifts the ring inward to close gaps; width stays the same.</p>
 
           <h3 style="margin: 16px 0 8px 0; font-size: 13px">Color Generation</h3>
 
           <div class="input-group" style="margin-top: 12px">
             <label>Palette</label>
-            <div id="palettePreview" class="palette-preview" style="margin-top: 6px; background: #262626; padding: 10px; border-radius: 6px;">
+            <div id="palettePreview" class="palette-preview" style="margin-top: 6px;">
               <div id="paletteSwatches" style="display: flex; flex-wrap: wrap; gap: 4px;"></div>
-              <p id="paletteActiveCount" style="font-size: 11px; color: #888; margin: 5px 0 0 0;"></p>
+              <p id="paletteActiveCount" style="font-size: 11px; color: var(--ink-3); margin: 5px 0 0 0;"></p>
             </div>
             <div class="palette-actions">
               <button type="button" class="palette-action-btn" onclick="openPaletteManager()">Manage Palette</button>
               <button type="button" class="palette-action-btn subtle" onclick="resetPaletteToDefault()">Reset</button>
             </div>
-            <p id="paletteLoadedLabel" style="font-size: 11px; color: #888; margin: 6px 0 0 0"></p>
+            <p id="paletteLoadedLabel" style="font-size: 11px; color: var(--ink-3); margin: 6px 0 0 0"></p>
           </div>
 
           <div class="dim-row">
@@ -460,8 +504,8 @@
               <input type="number" id="inpPixelSize" class="dim-input" step="0.01" min="0.01" value="0.2" onchange="onPixelSizeChange()" />
             </div>
           </div>
-          <p style="font-size: 11px; color: #888; margin: -4px 0 4px 0">Smaller = finer detail, larger files. 0.2 mm is a good default.</p>
-          <div style="text-align: right; font-size: 11px; color: #888; margin-bottom: 8px" id="exportGridVal">Export grid: 500 × 500 px</div>
+          <p style="font-size: 11px; color: var(--ink-3); margin: -4px 0 4px 0">Smaller = finer detail, larger files. 0.2 mm is a good default.</p>
+          <div style="text-align: right; font-size: 11px; color: var(--ink-3); margin-bottom: 8px" id="exportGridVal">Export grid: 500 × 500 px</div>
 
           <div class="dim-row">
             <div class="dim-group">
@@ -474,36 +518,132 @@
             </div>
           </div>
         </div>
-        </div>
-
-        <div class="export-row">
-          <div class="input-group" style="margin-bottom: 0">
-            <div style="display: flex; justify-content: space-between; align-items: center">
-              <label style="margin: 0">Lithophane Name</label>
-              <button type="button" class="ai-feature ai-btn-small" onclick="autoNameLithophaneFromPhoto()">✨ Auto Name</button>
+            <div class="control-section">
+              <div class="input-group" style="margin-bottom: 0">
+                <div style="display: flex; justify-content: space-between; align-items: center">
+                  <label style="margin: 0">Lithophane name</label>
+                  <button type="button" class="ai-feature ai-btn-small" onclick="autoNameLithophaneFromPhoto()">✨ Auto name</button>
+                </div>
+                <input type="text" id="fileNameInput" class="text-input" value="MyLithophane" placeholder="Enter name..." />
+              </div>
+              <button type="button" class="process-btn" onclick="generateLayers()">Generate previews</button>
+              <button type="button" id="btnDownloadStl" hidden disabled></button>
             </div>
-            <input type="text" id="fileNameInput" class="text-input" value="MyLithophane" placeholder="Enter name..." />
-          </div>
-          <button type="button" class="process-btn" onclick="generateLayers()">GENERATE PREVIEWS</button>
-          <button type="button" id="btnDownloadStl" class="process-btn" style="background: #333; color: #888" onclick="exportDownload()" disabled>Download STLs</button>
-        </div>
-      </div>
+          </section>
 
-      <!-- RIGHT PANEL (Canvas + Output) -->
-      <div class="right-panel">
-        <!-- MAIN CANVAS -->
-        <div class="canvas-area">
-          <canvas id="editorCanvas" width="800" height="600"></canvas>
-        </div>
+          <section class="panel" data-panel="frame">
+            <div class="grp">
+              <h3>Shape</h3>
+              <label class="f"><span>Outer shape</span><select data-k="frame.shape"><option value="imported">Follow the lithophane</option><option value="rectangle">Rectangle</option><option value="hexagon">Hexagon</option><option value="octagon">Octagon</option><option value="circle">Circle</option></select></label>
+              <div id="outerFields">
+                <label class="sw"><input type="checkbox" data-k="frame.autoOuter" /><span>Size the outer shape automatically</span></label>
+                <div class="row2">
+                  <label class="f"><span id="outerWLabel">Outer width (mm)</span><input type="number" data-k="frame.outerW" step="0.5" min="1" /></label>
+                  <label class="f" id="outerHField"><span>Outer height (mm)</span><input type="number" data-k="frame.outerH" step="0.5" min="1" /></label>
+                </div>
+              </div>
+            </div>
+            <div class="grp">
+              <h3>Moulding</h3>
+              <div class="row2">
+                <label class="f"><span>Width (mm)</span><input type="number" data-k="frame.mouldingWidth" step="0.5" min="1" /></label>
+                <label class="f"><span>Height (mm)</span><input type="number" data-k="frame.mouldingHeight" step="0.5" min="1" /></label>
+              </div>
+              <p class="hint">Raised automatically when the stack needs more room.</p>
+              <label class="f"><span>Profile</span><select data-k="frame.profile" id="profileSelect"></select></label>
+              <svg id="profileSketch" class="profile-sketch" viewBox="0 0 200 110" role="img" aria-label="Moulding cross-section"></svg>
+              <p class="hint" id="profileHint"></p>
+              <div class="row2">
+                <label class="f"><span>Front lip (mm)</span><input type="number" data-k="frame.lipWidth" step="0.5" min="0" /></label>
+                <label class="f"><span>Face depth</span><input type="range" data-k="frame.faceDepth" min="0" max="1" step="0.05" /></label>
+              </div>
+            </div>
+            <div class="grp">
+              <h3>Fit and tolerances</h3>
+              <label class="f"><span>Fit</span><select data-k="stack.fit"><option value="tight">Tight</option><option value="standard">Standard</option><option value="loose">Loose</option></select></label>
+              <div class="row2">
+                <label class="f"><span>Printed gap (mm)</span><input type="number" data-k="stack.tol.printedGap" step="0.05" min="0" /></label>
+                <label class="f"><span>Acrylic gap (mm)</span><input type="number" data-k="stack.tol.acrylicGap" step="0.05" min="0" /></label>
+              </div>
+              <div class="row2">
+                <label class="f"><span>Backer gap (mm)</span><input type="number" data-k="stack.tol.backerGap" step="0.05" min="0" /></label>
+                <label class="f"><span>Depth slack (mm)</span><input type="number" data-k="stack.tol.depthSlack" step="0.05" min="0" /></label>
+              </div>
+              <label class="f"><span>Laser kerf (mm)</span><input type="number" data-k="stack.tol.kerf" step="0.01" min="0" /></label>
+              <p class="hint">Gaps are per side, worked out from the lithophane outline. Choosing a fit resets them.</p>
+            </div>
+            <dl class="readout" id="frameReadout"></dl>
+            <button type="button" class="dl" data-dl="frame-stl">Download frame STL</button>
+          </section>
 
-        <!-- OUTPUTS -->
-        <div class="output-section">
-          <div class="preview-grid">
-            <div class="channel-card"><h4>Combined Color Preview</h4><canvas id="colorPreviewCanvas"></canvas></div>
-            <div class="channel-card"><h4>Texture Preview</h4><canvas id="texturePreviewCanvas"></canvas></div>
-          </div>
+          <section class="panel" data-panel="glass">
+            <div class="grp">
+              <label class="sw"><input type="checkbox" data-k="stack.glass.on" /><span>Include front glass</span></label>
+              <label class="f"><span>Sheet thickness (mm)</span><input type="number" data-k="stack.glass.thickness" step="0.1" min="0.5" /></label>
+              <p class="hint">Clear acrylic or glass, cut to the lithophane outline. It sits against the front lip.</p>
+            </div>
+            <dl class="readout" id="glassReadout"></dl>
+            <div class="dl-row">
+              <button type="button" class="dl" data-dl="glass-dxf">Download DXF</button>
+              <button type="button" class="dl ghost" data-dl="glass-svg">SVG</button>
+            </div>
+          </section>
+
+          <section class="panel" data-panel="panel">
+            <div class="grp">
+              <label class="sw"><input type="checkbox" data-k="stack.panel.on" /><span>Include edge-lit light panel</span></label>
+              <label class="f"><span>Acrylic thickness (mm)</span><input type="number" data-k="stack.panel.thickness" step="0.1" min="1" /></label>
+            </div>
+            <div class="grp">
+              <h3>Scoring</h3>
+              <div class="row2">
+                <label class="f"><span>Grid spacing (mm)</span><input type="number" data-k="score.spacing" step="0.1" min="0.3" /></label>
+                <label class="f"><span>Pattern</span><select data-k="score.pattern"><option value="grid">Square grid</option><option value="diagonal">Diagonal</option><option value="dots">Dots</option></select></label>
+              </div>
+              <label class="f"><span>Margin from edge (mm)</span><input type="number" data-k="score.margin" step="0.1" min="0" /></label>
+              <label class="sw"><input type="checkbox" data-k="score.gradient" /><span>Denser toward the centre</span></label>
+              <p class="hint">Score lines scatter the edge light forward. Closer spacing is brighter; denser toward the centre evens out larger panels.</p>
+            </div>
+            <dl class="readout" id="panelReadout"></dl>
+            <div class="dl-row">
+              <button type="button" class="dl" data-dl="panel-dxf">Download DXF</button>
+              <button type="button" class="dl ghost" data-dl="panel-svg">SVG</button>
+            </div>
+          </section>
+
+          <section class="panel" data-panel="led">
+            <div class="grp">
+              <div class="row2">
+                <label class="f"><span>Strip width (mm)</span><input type="number" data-k="stack.led.stripWidth" step="0.5" min="2" /></label>
+                <label class="f"><span>Strip thickness (mm)</span><input type="number" data-k="stack.led.stripThickness" step="0.1" min="0.5" /></label>
+              </div>
+              <div class="row2">
+                <label class="f"><span>Clearance (mm)</span><input type="number" data-k="stack.led.clearance" step="0.1" min="0" /></label>
+                <label class="f"><span>Wire exit</span><select data-k="stack.led.wireSide"><option value="bottom">Bottom</option><option value="top">Top</option><option value="left">Left</option><option value="right">Right</option></select></label>
+              </div>
+              <p class="hint">The strip stands on edge in a channel around the light panel, LEDs facing the acrylic edge. The wires leave through a slot in the backer.</p>
+            </div>
+            <dl class="readout" id="ledReadout"></dl>
+          </section>
+
+          <section class="panel" data-panel="backer">
+            <div class="grp">
+              <label class="sw"><input type="checkbox" data-k="stack.backer.on" /><span>Include backer / light blocker</span></label>
+              <label class="f"><span>Thickness (mm)</span><input type="number" data-k="stack.backer.thickness" step="0.1" min="0.6" /></label>
+              <p class="hint">Print it in black or another opaque filament. It presses into the back of the frame and holds the light panel against the lithophane.</p>
+            </div>
+            <dl class="readout" id="backerReadout"></dl>
+            <button type="button" class="dl" data-dl="backer-stl">Download backer STL</button>
+          </section>
+
+          <div id="notes" class="notes" hidden></div>
         </div>
-      </div>
+      </aside>
+
+      <footer class="bottombar">
+        <div id="stackReadout" class="stack-readout"></div>
+        <button type="button" id="btnDownloadAll" class="primary">Download all files</button>
+      </footer>
     </div>
 
     <script type="module" src="/src/main.ts"></script>
