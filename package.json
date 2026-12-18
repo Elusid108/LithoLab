@@ -1,15 +1,18 @@
 {
-  "name": "litholab-web",
+  "name": "lithoframe",
   "private": true,
-  "version": "2.7.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "check:geom": "tsx src/frame/geom/selfcheck.ts && tsx src/panel/selfcheck.ts"
   },
   "devDependencies": {
     "@types/earcut": "^3.0.0",
+    "@types/three": "^0.170.0",
+    "tsx": "^4.20.3",
     "typescript": "~5.9.3",
     "vite": "^5.4.11"
   },
@@ -17,6 +20,7 @@
     "@jscad/modeling": "^2.13.0",
     "earcut": "^3.2.3",
     "heic-to": "^1.5.2",
-    "jszip": "^3.10.1"
+    "jszip": "^3.10.1",
+    "three": "^0.170.0"
   }
 }
