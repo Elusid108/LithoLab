@@ -43,6 +43,9 @@ Pushes to `main` automatically deploy to GitHub Pages. The site is served at `/L
 ## Palette tips
 The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-layer filament definitions. Only Cyan, Magenta, Yellow, and White are active by default; the others (Matte Sakura Pink, Black, Matte Dark Brown, Matte Latte Brown, Beige) are ready to turn on in **Manage Palette**. Uncalibrated catalog stubs (name-only entries without layer data) are filtered out on load, import, and export. Set **Max colors** to match your AMS slot count, or `0` to use all active filaments at once.
 
+## v3.1.0 changes
+* **Rout or mill the frame:** the download now includes `cnc/frame-router.dxf` (and `.svg`) with one layer per operation, named with its order and depth (LED channel pocket, stack pocket, picture opening, outside cut), drawn from the back of the frame, plus `cnc/frame-router.txt` with stock size and setup. Cutter diameter and dog-bone corner relief are set in the Frame panel, which also has a **Router file** preview tab.
+
 ## v3.0.0 changes
 LithoLab now builds the whole light box, not just the lithophane. BorderBuilder (the frame generator) is merged in and a light panel section is new.
 
