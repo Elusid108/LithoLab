@@ -229,42 +229,70 @@ function bedOf(settings: Record<string, unknown>): { width: number; depth: numbe
 
 const first = (v: unknown): unknown => (Array.isArray(v) ? v[0] : v)
 
-/** Room kept for the prime tower beside a multi-colour object, and clearances to the bed edge. */
-const TOWER_SIZE = 70
+/** Clearances around the prime tower and to the bed edge. */
 const TOWER_GAP = 10
+const TOWER_BRIM = 4
 const EDGE = 4
 /** X1 / P1 beds keep a front-left corner (18 x 28 mm) free for the filament cutter. */
 const LEFT_MARGIN = 20
 const CUTTER_DEPTH = 30
 
+export interface TowerSize {
+  /** Size along X, mm. */
+  w: number
+  /** Size along Y, mm. */
+  d: number
+}
+
+/**
+ * Footprint Bambu Studio gives the prime tower, estimated a little on the large side. A plain
+ * tower (no rib wall) is `prime_tower_width` wide and grows along Y with every filament and with
+ * thinner layers: at 0.05 mm layers and 8 filaments it is about 35 x 200 mm. A rib-wall tower is
+ * roughly square.
+ */
+export function towerSize(settings: Record<string, unknown>, filamentCount: number, bedDepth: number): TowerSize {
+  if (String(settings.prime_tower_rib_wall ?? '1') === '1') return { w: 70, d: 70 }
+  const width = Number(settings.prime_tower_width) || 35
+  const layer = Number(settings.layer_height) || 0.2
+  const volumes = Array.isArray(settings.filament_prime_volume) ? settings.filament_prime_volume.map(Number) : []
+  const volume = Math.max(45, ...volumes.filter((v) => Number.isFinite(v)))
+  const depth = (volume * filamentCount) / (layer * width)
+  return { w: width, d: Math.min(Math.max(depth, width), bedDepth - 2 * EDGE - 2 * TOWER_BRIM) }
+}
+
 /**
  * Where an object's centre goes on its plate. Single-colour objects are centred. Multi-colour
- * objects need a prime tower, so the tower goes to the right of the object (or behind it), and the
- * object slides left when that is the only way to make room.
+ * objects need a prime tower: it goes to the right of the object (or behind it), and the object
+ * slides left when that is the only way to make room. The tower always stays on the plate.
  */
 export function placeOnPlate(
   b: Bounds,
   bed: { width: number; depth: number },
-  multiColour: boolean,
+  tower?: TowerSize,
 ): { cx: number; cy: number; tower?: { x: number; y: number } } {
   const w = b.maxX - b.minX
   const d = b.maxY - b.minY
   const centre = { cx: bed.width / 2, cy: bed.depth / 2 }
-  if (!multiColour) return centre
-  const need = TOWER_GAP + TOWER_SIZE + EDGE
-  const towerY = Math.max(EDGE, Math.min(bed.depth - TOWER_SIZE - EDGE, bed.depth / 2 - TOWER_SIZE / 2))
-  if (bed.width / 2 + w / 2 + need <= bed.width) {
-    return { ...centre, tower: { x: bed.width / 2 + w / 2 + TOWER_GAP, y: towerY } }
+  if (!tower) return centre
+  // room the tower takes with its brim, and where its front-left corner may sit
+  const tw = tower.w + 2 * TOWER_BRIM
+  const td = tower.d + 2 * TOWER_BRIM
+  const clampX = (x: number): number => Math.max(EDGE, Math.min(bed.width - EDGE - tw, x)) + TOWER_BRIM
+  const clampY = (y: number): number => Math.max(EDGE, Math.min(bed.depth - EDGE - td, y)) + TOWER_BRIM
+  const midY = clampY(bed.depth / 2 - td / 2)
+  const needX = TOWER_GAP + tw + EDGE
+  if (bed.width / 2 + w / 2 + needX <= bed.width) {
+    return { ...centre, tower: { x: bed.width / 2 + w / 2 + TOWER_GAP + TOWER_BRIM, y: midY } }
   }
-  if (bed.depth / 2 + d / 2 + need <= bed.depth) {
-    return { ...centre, tower: { x: bed.width / 2 - TOWER_SIZE / 2, y: bed.depth / 2 + d / 2 + TOWER_GAP } }
+  if (bed.depth / 2 + d / 2 + TOWER_GAP + td + EDGE <= bed.depth) {
+    return { ...centre, tower: { x: clampX(bed.width / 2 - tw / 2), y: bed.depth / 2 + d / 2 + TOWER_GAP + TOWER_BRIM } }
   }
   // Slide left. Hugging the left edge is fine as long as the object stays behind the cutter area.
   const cyClear = Math.max(bed.depth / 2, CUTTER_DEPTH + d / 2)
   const hugs = cyClear + d / 2 <= bed.depth - EDGE
   const left = hugs ? EDGE : LEFT_MARGIN
-  if (left + w + need <= bed.width) {
-    return { cx: left + w / 2, cy: hugs ? cyClear : bed.depth / 2, tower: { x: left + w + TOWER_GAP, y: towerY } }
+  if (left + w + needX <= bed.width) {
+    return { cx: left + w / 2, cy: hugs ? cyClear : bed.depth / 2, tower: { x: left + w + TOWER_GAP + TOWER_BRIM, y: midY } }
   }
   return centre // no room: Bambu Studio flags the tower and the user moves it
 }
@@ -349,7 +377,8 @@ export async function buildBambuProject(platesIn: Plate[], opts: BuildOptions): 
       rootObjects.push(
         `  <object id="${objId}" p:UUID="${uuid(objectIndex, '61cb-4c03-9d28-80fed5dfa1dc')}" type="model">\n   <components>\n${components.join('\n')}\n   </components>\n  </object>`,
       )
-      const place = placeOnPlate(b, bed, new Set(obj.parts.map((x) => x.filament)).size > 1)
+      const used = new Set(obj.parts.map((x) => x.filament)).size
+      const place = placeOnPlate(b, bed, used > 1 ? towerSize(settings, used, bed.depth) : undefined)
       if (place.tower) tower[plateIdx] = place.tower
       const tx = origin.x + place.cx
       const ty = origin.y + place.cy

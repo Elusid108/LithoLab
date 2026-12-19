@@ -51,7 +51,7 @@ Every change that ships must bump `version` in `package.json` (shown in the app 
   * **Plate 1, Lithophane:** one object with a part per layer STL. Every colour slot has its own filament, set to the palette colour and to Bambu PLA Basic or PLA Matte from the palette name. The base plate, border and texture print in white.
   * **Lithophane print settings:** X1 Carbon with the 0.2 mm nozzle, based on *0.06mm High Quality @BBL X1C 0.2 nozzle*. Layer height is the colour layer thickness, first layer height is the plate thickness, and the print is solid: 2 walls, 999 top and bottom shell layers, 100% zig-zag infill, monotonic line bottom surface, prime tower without rib walls.
   * **Plate 2, Backer** and **Plate 3, Frame:** on their own plates, in a separate dark filament slot, with ordinary 0.10 mm settings (4 walls, 15% grid infill). The frame is turned face down so it slices without rotating it.
-  * The prime tower is placed beside the lithophane, which slides left on the plate when it needs the room.
+  * The prime tower is sized from the layer height and the number of filaments (a long strip at 0.05 mm layers) and placed on the plate beside the lithophane, which slides left when the tower needs the room.
   * The project settings come from Bambu Studio 2.9 system presets (`src/export/bambuTemplate.json`). `npm run check:geom` now also checks the project writer, and `npx tsx src/export/selfcheck.ts out.3mf` writes a small test project.
 * *Download all files* is unchanged.
 

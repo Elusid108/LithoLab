@@ -15,6 +15,7 @@ import {
   placeOnPlate,
   plateOrigin,
   projectSettings,
+  towerSize,
   type BambuTemplate,
   type ColorSlot,
   type Plate,
@@ -134,7 +135,7 @@ ok(Math.max(...bottom) - Math.min(...bottom) === 50 && Math.max(...top) - Math.m
 ok((obj3.match(/<triangle /g) ?? []).length === 24, 'flipping keeps every triangle')
 const items = [...model.matchAll(/transform="1 0 0 0 1 0 0 0 1 ([-\d.]+) ([-\d.]+) ([-\d.]+)" printable/g)].map((x) => [Number(x[1]), Number(x[2]), Number(x[3])])
 const want = [[128, 128, 0], [435.2, 128, 0], [128, -179.2, 0]]
-ok(JSON.stringify(ps.wipe_tower_x) === '["169.5","15","15"]' && JSON.stringify(ps.wipe_tower_y) === '["93","220","220"]', 'prime tower sits right of the lithophane; other plates keep the default')
+ok(JSON.stringify(ps.wipe_tower_x) === '["173.5","15","15"]' && JSON.stringify(ps.wipe_tower_y) === '["76.57143","220","220"]', 'prime tower sits right of the lithophane; other plates keep the default')
 ok(items.length === 3 && items.every((it, i) => it.every((v, k) => Math.abs(v - want[i]![k]!) < 0.001)), 'each object sits at the centre of its plate')
 const zs = [...obj1.matchAll(/ z="([-\d.]+)"/g)].map((x) => Number(x[1]))
 ok(Math.min(...zs) === 0, 'objects rest on the bed')
@@ -166,15 +167,22 @@ ok(big.oversize[0] === 'Huge', 'oversize object is reported')
 // prime tower room
 const bed256 = { width: 256, depth: 256 }
 const bb = (w: number, d: number) => ({ minX: 0, maxX: w, minY: 0, maxY: d, minZ: 0 })
-ok(placeOnPlate(bb(200, 200), bed256, false).tower === undefined, 'single-colour objects are centred with no tower move')
-const tall = placeOnPlate(bb(152, 213), bed256, true)
-ok(tall.cx === 80 && tall.cy === 136.5 && tall.tower?.x === 166, 'a 152 x 213 mm lithophane slides left, behind the cutter corner')
-const bordered = placeOnPlate(bb(158, 219), bed256, true)
-ok(bordered.cx === 83 && bordered.cy === 139.5 && bordered.tower?.x === 172 && bordered.tower.x + 70 <= 252, 'and still fits with its border')
-const wide = placeOnPlate(bb(213, 152), bed256, true)
+const near = (a: number | undefined, b: number): boolean => a !== undefined && Math.abs(a - b) < 0.01
+const ribbed = towerSize({ prime_tower_rib_wall: '1' }, 4, 256)
+const plain = towerSize({ prime_tower_rib_wall: '0', prime_tower_width: '35', layer_height: '0.05', filament_prime_volume: ['30', '45'] }, 8, 256)
+ok(ribbed.w === 70 && ribbed.d === 70, 'a rib-wall tower is taken as 70 mm square')
+ok(plain.w === 35 && near(plain.d, 205.714), 'a plain tower at 0.05 mm layers and 8 filaments is a 35 x 206 mm strip')
+ok(towerSize({ prime_tower_rib_wall: '0', layer_height: '0.05' }, 16, 256).d === 240, 'the tower estimate never exceeds the bed')
+ok(placeOnPlate(bb(200, 200), bed256).tower === undefined, 'single-colour objects are centred with no tower move')
+const oval = placeOnPlate(bb(100, 135), bed256, plain)
+ok(oval.cx === 128 && oval.tower?.x === 192 && near(oval.tower.y, 25.143), 'a 100 mm wide lithophane stays centred with the tower strip to its right')
+ok(oval.tower!.x - 4 >= 128 + 50 + 10 && oval.tower!.x + plain.w + 4 <= 252 && oval.tower!.y + plain.d + 4 <= 252, 'the strip clears the object and stays on the plate')
+const tall = placeOnPlate(bb(152, 213), bed256, plain)
+ok(tall.cx === 80 && tall.cy === 136.5 && tall.tower?.x === 170 && tall.tower.x + plain.w + 4 <= 252, 'a 152 x 213 mm lithophane slides left, behind the cutter corner')
+const wide = placeOnPlate(bb(213, 152), bed256, plain)
 ok(wide.cx === 128 && wide.cy === 128 && wide.tower === undefined, 'no room either way: left centred for the user to arrange')
-const flat = placeOnPlate(bb(200, 80), bed256, true)
-ok(flat.cy === 128 && flat.tower?.y === 178 && flat.tower.x === 93, 'a wide, short lithophane gets the tower behind it')
+const flat = placeOnPlate(bb(200, 70), bed256, ribbed)
+ok(flat.cy === 128 && flat.tower?.y === 177 && flat.tower.x === 93, 'a wide, short lithophane gets a square tower behind it')
 
 const outPath = process.argv[2]
 if (outPath) {
