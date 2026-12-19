@@ -9,7 +9,7 @@
  * plain third-party model and ignores the plates and every setting.
  *
  * `bambuTemplate.json` is a project_settings.config written by Bambu Studio's own command line
- * from its system presets (X1 Carbon 0.4 nozzle, 0.20mm Standard, Bambu PLA Basic + PLA Matte):
+ * from its system presets (X1 Carbon 0.2 nozzle, 0.06mm High Quality, Bambu PLA Basic + PLA Matte):
  *   bambu-studio --load-settings "machine.json;process.json" --load-filaments "basic.json;matte.json"
  *                --export-3mf out.3mf model.stl
  * with each preset JSON flattened through its `inherits` / `include` chain first. `filamentKeys`
@@ -54,7 +54,7 @@ export interface BuildOptions {
   title: string
   template: BambuTemplate
   filaments: Filament[]
-  /** Process settings changed from the system preset, e.g. { initial_layer_print_height: '0.15' }. */
+  /** Project-wide process settings changed from the system preset, e.g. { layer_height: '0.05' }. */
   processOverrides?: Record<string, string>
   /** Build plate type as Bambu Studio names it, e.g. 'High Temp Plate' (smooth PEI), 'Textured PEI Plate'. */
   bedType?: string
@@ -94,6 +94,17 @@ export function parseBinaryStl(buf: ArrayBuffer): Float32Array {
   for (let t = 0; t < count; t++) {
     for (let k = 0; k < 9; k++) out[t * 9 + k] = view.getFloat32(o + 12 + k * 4, true)
     o += 50
+  }
+  return out
+}
+
+/** Turns a mesh upside down (half a turn about the X axis), so its top face ends up on the bed. */
+export function flipFaceDown(pos: Float32Array): Float32Array {
+  const out = new Float32Array(pos.length)
+  for (let i = 0; i + 2 < pos.length; i += 3) {
+    out[i] = pos[i]!
+    out[i + 1] = -pos[i + 1]!
+    out[i + 2] = -pos[i + 2]!
   }
   return out
 }
@@ -193,7 +204,8 @@ export function projectSettings(
   for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) flush.push(a === b ? '0' : '280')
   s.flush_volumes_matrix = flush
   s.flush_volumes_vector = Array.from({ length: n * 2 }, () => '140')
-  const changed = Object.keys(processOverrides)
+  // Only settings that really differ from the system preset are declared as changed.
+  const changed = Object.keys(processOverrides).filter((k) => s[k] !== processOverrides[k])
   for (const k of changed) s[k] = processOverrides[k]
   // One entry for the process, one per filament, one for the printer.
   s.different_settings_to_system = [changed.join(';'), ...filaments.map(() => ''), '']

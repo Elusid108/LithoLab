@@ -8,6 +8,7 @@ import JSZip from 'jszip'
 import template from './bambuTemplate.json' with { type: 'json' }
 import {
   buildBambuProject,
+  flipFaceDown,
   mapLithoLayers,
   parseBinaryStl,
   plateColumns,
@@ -75,16 +76,34 @@ ok(m.parts.map((p) => p.filament).join() === '4,4,1,2,3,4,4', 'plate, border and
 
 const filaments = [...m.filaments, { color: '#2B2629', kind: 'basic' as const }]
 const frameSlot = filaments.length
+// a stepped "frame": wide at the bottom, narrow on top, so flipping it is visible in the result
+const stepped = new Float32Array([...box(-50, -60, 3, 60, 90, 10), ...box(-20, -30, 10, 30, 40, 20)])
+const flipped = flipFaceDown(stepped)
+const structural = { layer_height: '0.1', wall_loops: '4', top_shell_layers: '7', bottom_shell_layers: '5', bottom_surface_pattern: 'monotonic', sparse_infill_density: '15%', sparse_infill_pattern: 'grid', skin_infill_density: '15%', skeleton_infill_density: '15%' }
 const plates: Plate[] = [
-  { name: 'Lithophane', objects: [{ name: 'Lithophane', parts: m.parts, settings: { layer_height: '0.05', sparse_infill_density: '100%' } }] },
-  { name: 'Backer', objects: [{ name: 'Backer', parts: [{ name: 'Backer', positions: box(5, 5, 7, 105, 155, 9), filament: frameSlot }] }] },
-  { name: 'Frame', objects: [{ name: 'Frame', parts: [{ name: 'Frame', positions: box(-50, -60, 3, 60, 90, 20), filament: frameSlot }] }] },
+  { name: 'Lithophane', objects: [{ name: 'Lithophane', parts: m.parts }] },
+  { name: 'Backer', objects: [{ name: 'Backer', parts: [{ name: 'Backer', positions: box(5, 5, 7, 105, 155, 9), filament: frameSlot }], settings: structural }] },
+  { name: 'Frame', objects: [{ name: 'Frame', parts: [{ name: 'Frame', positions: flipped, filament: frameSlot }], settings: structural }] },
 ]
 const { blob, oversize, bed } = await buildBambuProject(plates, {
   title: 'check',
   template: tpl,
   filaments,
-  processOverrides: { initial_layer_print_height: '0.15' },
+  // the same set the app writes (enable_prime_tower is already the preset value, so it is not declared)
+  processOverrides: {
+    layer_height: '0.05',
+    initial_layer_print_height: '0.15',
+    wall_loops: '2',
+    top_shell_layers: '999',
+    bottom_shell_layers: '999',
+    bottom_surface_pattern: 'monotonicline',
+    sparse_infill_density: '100%',
+    sparse_infill_pattern: 'zig-zag',
+    skin_infill_density: '100%',
+    skeleton_infill_density: '100%',
+    prime_tower_rib_wall: '0',
+    enable_prime_tower: '1',
+  },
   bedType: 'High Temp Plate',
 })
 ok(bed.width === 256 && bed.depth === 256, 'bed size read from the printer preset')
@@ -107,7 +126,12 @@ ok((model.match(/<item /g) ?? []).length === 3, 'three build items')
 ok((obj1.match(/<object /g) ?? []).length === 7 && (obj1.match(/<triangle /g) ?? []).length === 84, 'lithophane keeps its 7 parts')
 ok((obj1.match(/<vertex /g) ?? []).length === 56, 'vertices are welded')
 ok((cfg.match(/<plate>/g) ?? []).length === 3, 'three plates')
-ok(/key="layer_height" value="0.05"/.test(cfg) && /key="sparse_infill_density" value="100%"/.test(cfg), 'lithophane object overrides')
+ok((cfg.match(/key="layer_height" value="0.1"/g) ?? []).length === 2 && !/key="layer_height" value="0.05"/.test(cfg), 'backer and frame carry their own layer height; the lithophane uses the project settings')
+const obj3 = await zip.file('3D/Objects/object_3.model')!.async('string')
+const top = [...obj3.matchAll(/<vertex x="([-\d.]+)" y="[-\d.]+" z="17"/g)].map((x) => Number(x[1]))
+const bottom = [...obj3.matchAll(/<vertex x="([-\d.]+)" y="[-\d.]+" z="0"/g)].map((x) => Number(x[1]))
+ok(Math.max(...bottom) - Math.min(...bottom) === 50 && Math.max(...top) - Math.min(...top) === 110, 'the frame is turned over: its narrow top is now on the bed')
+ok((obj3.match(/<triangle /g) ?? []).length === 24, 'flipping keeps every triangle')
 const items = [...model.matchAll(/transform="1 0 0 0 1 0 0 0 1 ([-\d.]+) ([-\d.]+) ([-\d.]+)" printable/g)].map((x) => [Number(x[1]), Number(x[2]), Number(x[3])])
 const want = [[128, 128, 0], [435.2, 128, 0], [128, -179.2, 0]]
 ok(JSON.stringify(ps.wipe_tower_x) === '["169.5","15","15"]' && JSON.stringify(ps.wipe_tower_y) === '["93","220","220"]', 'prime tower sits right of the lithophane; other plates keep the default')
@@ -122,12 +146,13 @@ ok([...cfg.matchAll(/key="object_id" value="(\d+)"/g)].every((x) => ids.has(x[1]
 const n = filaments.length
 const arr = (k: string): unknown[] => ps[k] as unknown[]
 ok(arr('filament_colour').join() === '#0086D6,#EC008C,#D3B7A7,#FFFFFF,#2B2629', 'filament colours')
-ok(arr('filament_settings_id').join('|') === 'Bambu PLA Basic @BBL X1C|Bambu PLA Basic @BBL X1C|Bambu PLA Matte @BBL X1C|Bambu PLA Basic @BBL X1C|Bambu PLA Basic @BBL X1C', 'filament presets')
+ok(arr('filament_settings_id').join('|') === 'Bambu PLA Basic @BBL X1C 0.2 nozzle|Bambu PLA Basic @BBL X1C 0.2 nozzle|Bambu PLA Matte @BBL X1C 0.2 nozzle|Bambu PLA Basic @BBL X1C 0.2 nozzle|Bambu PLA Basic @BBL X1C 0.2 nozzle', 'filament presets')
 ok(tpl.filamentKeys.every((k) => arr(k).length === ((tpl.settings[k] as unknown[]).length / 2) * n), 'every per-filament setting has the right length')
 ok(arr('filament_self_index').join() === '1,1,2,2,3,3,4,4,5,5', 'filament indices')
 ok(arr('flush_volumes_matrix').length === n * n && arr('flush_volumes_vector').length === n * 2, 'flush volume sizes')
-ok(arr('different_settings_to_system').length === n + 2 && arr('different_settings_to_system')[0] === 'initial_layer_print_height', 'process change is declared')
-ok(ps.initial_layer_print_height === '0.15' && ps.layer_height === '0.2', 'first layer height set, default layer height kept')
+ok(arr('different_settings_to_system').length === n + 2 && arr('different_settings_to_system')[0] === 'layer_height;initial_layer_print_height;wall_loops;top_shell_layers;bottom_shell_layers;bottom_surface_pattern;sparse_infill_density;sparse_infill_pattern;skin_infill_density;skeleton_infill_density;prime_tower_rib_wall', 'changed process settings are declared; unchanged ones are not')
+ok(ps.initial_layer_print_height === '0.15' && ps.layer_height === '0.05' && ps.wall_loops === '2', 'project process settings applied')
+ok(ps.printer_settings_id === 'Bambu Lab X1 Carbon 0.2 nozzle' && ps.print_settings_id === '0.06mm High Quality @BBL X1C 0.2 nozzle', '0.2 mm nozzle printer and process')
 ok(ps.curr_bed_type === 'High Temp Plate', 'bed type set')
 const untouched = projectSettings(tpl, [{ color: '#00AE42', kind: 'basic' }, { color: '#00AE42', kind: 'matte' }])
 ok(tpl.filamentKeys.every((k) => JSON.stringify(untouched[k]) === JSON.stringify(tpl.settings[k]) || k === 'filament_self_index'), 'Basic + Matte reproduces the template')

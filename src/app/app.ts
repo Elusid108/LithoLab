@@ -1,6 +1,7 @@
 import JSZip from 'jszip'
 import {
   buildBambuProject,
+  flipFaceDown,
   mapLithoLayers,
   parseBinaryStl,
   type BambuTemplate,
@@ -405,9 +406,39 @@ async function downloadAll(): Promise<void> {
 const FRAME_FILAMENT = { color: '#2B2629', kind: 'basic' as const }
 
 /**
+ * Project-wide print settings for the lithophane, on top of Bambu Studio's
+ * "0.06mm High Quality @BBL X1C 0.2 nozzle": solid, two walls, every layer a shell layer, and a
+ * plain prime tower. Layer height and first layer height are added from the lithophane settings.
+ */
+const LITHO_PROCESS: Record<string, string> = {
+  wall_loops: '2',
+  top_shell_layers: '999',
+  bottom_shell_layers: '999',
+  bottom_surface_pattern: 'monotonicline',
+  sparse_infill_density: '100%',
+  sparse_infill_pattern: 'zig-zag',
+  skin_infill_density: '100%',
+  skeleton_infill_density: '100%',
+  prime_tower_rib_wall: '0',
+}
+
+/** The backer and frame are ordinary parts: back to "0.10mm Standard @BBL X1C 0.2 nozzle" values. */
+const STRUCTURAL_PART: Record<string, string> = {
+  layer_height: '0.1',
+  wall_loops: '4',
+  top_shell_layers: '7',
+  bottom_shell_layers: '5',
+  bottom_surface_pattern: 'monotonic',
+  sparse_infill_density: '15%',
+  sparse_infill_pattern: 'grid',
+  skin_infill_density: '15%',
+  skeleton_infill_density: '15%',
+}
+
+/**
  * Second download: the same ZIP as "Download all files", but the printable parts come as one
  * Bambu Studio project (.3mf) instead of the stl/ folder. Lithophane, backer and frame each get
- * their own plate, with filaments and layer heights already set.
+ * their own plate, with filaments and print settings already set.
  */
 async function downloadBambuZip(): Promise<void> {
   const btn = $<HTMLButtonElement>('btnBambu')
@@ -446,7 +477,6 @@ async function downloadBambuZip(): Promise<void> {
           {
             name: base,
             parts: mapped.parts,
-            settings: { layer_height: mm(litho.layerHeight), sparse_infill_density: '100%' },
           },
         ],
       })
@@ -455,8 +485,13 @@ async function downloadBambuZip(): Promise<void> {
     const frame = await mesh('stl/frame.stl')
     if (backer || frame) filaments.push(FRAME_FILAMENT)
     const slot = filaments.length
-    if (backer) plates.push({ name: 'Backer', objects: [{ name: 'Backer', parts: [{ name: 'Backer', positions: backer, filament: slot }] }] })
-    if (frame) plates.push({ name: 'Frame', objects: [{ name: 'Frame', parts: [{ name: 'Frame', positions: frame, filament: slot }] }] })
+    const structural = (name: string, positions: Float32Array): Plate => ({
+      name,
+      objects: [{ name, parts: [{ name, positions, filament: slot }], settings: STRUCTURAL_PART }],
+    })
+    if (backer) plates.push(structural('Backer', backer))
+    // The frame prints face down, so the rabbet opens upward and needs no support.
+    if (frame) plates.push(structural('Frame', flipFaceDown(frame)))
     if (plates.length === 0) {
       setStatus('Nothing printable to export yet. Check the notes for each layer.')
       return
@@ -467,7 +502,10 @@ async function downloadBambuZip(): Promise<void> {
       title: base,
       template,
       filaments,
-      processOverrides: litho && layers.length ? { initial_layer_print_height: mm(litho.plateThickness) } : {},
+      processOverrides:
+        litho && layers.length
+          ? { ...LITHO_PROCESS, layer_height: mm(litho.layerHeight), initial_layer_print_height: mm(litho.plateThickness) }
+          : {},
       bedType: 'High Temp Plate',
     })
 
