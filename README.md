@@ -47,7 +47,12 @@ The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-laye
 Every change that ships must bump `version` in `package.json` (shown in the app header) and add a `## vX.Y.Z changes` section below, newest first. Use a patch bump for fixes, a minor bump for new features, and a major bump for breaking changes. `npm version <x.y.z> --no-git-tag-version` updates `package.json` and `package-lock.json` together.
 
 ## v3.3.0 changes
-* **Export 3MF for Bambu Studio:** new **Export 3MF** button next to *Download all files*. It writes one `.3mf` with the lithophane layers combined on plate 1 (one object, one part per colour layer, each assigned its own filament slot, printing at the colour layer height), the backer on plate 2 and the frame on plate 3. Plates are laid out for a 256 x 256 mm bed (X1, P1, A1 series). The status line lists which filament slot holds which colour; the base plate, border and texture use the white slot. *Download all files* is unchanged.
+* **Download with 3MF (Bambu Studio project):** a second download button next to *Download all files*. It gives the same ZIP, except the `stl/` folder is replaced by one Bambu Studio project, `<name>.3mf`, that opens ready to slice:
+  * **Plate 1, Lithophane:** one object with a part per layer STL. Every colour slot has its own filament, set to the palette colour and to Bambu PLA Basic or PLA Matte from the palette name. The base plate, border and texture print in white. The object prints at the colour layer thickness with 100% infill, and the first layer height is the plate thickness.
+  * **Plate 2, Backer** and **Plate 3, Frame:** on their own plates, in a separate dark filament slot, at the normal 0.20 mm profile.
+  * The project targets the Bambu Lab X1 Carbon with a 0.4 mm nozzle (256 x 256 mm bed); switch the printer in Bambu Studio for another model. The prime tower is placed beside the lithophane, which slides left on the plate when it needs the room.
+  * The project settings come from Bambu Studio 2.9 system presets (`src/export/bambuTemplate.json`). `npm run check:geom` now also checks the project writer, and `npx tsx src/export/selfcheck.ts out.3mf` writes a small test project.
+* *Download all files* is unchanged.
 
 ## v3.2.0 changes
 * **Dark mode:** Settings has a new **Appearance** option (Follow browser, Light, Dark). The whole app, including the 3D viewer, follows it.

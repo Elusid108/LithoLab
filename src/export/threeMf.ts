@@ -1,11 +1,19 @@
 /**
- * Writes a multi-plate .3mf that Bambu Studio opens with each object on its own plate.
+ * Writes a Bambu Studio project (.3mf): several plates, per-part filaments, filament colours and
+ * print settings, so the file opens ready to slice.
  *
- * Layout follows what Bambu Studio itself writes (3MF core + production-style components,
- * `Metadata/model_settings.config` for plates, per-part extruders and per-object layer height).
- * The Application tag is deliberately not "BambuStudio-…", so Bambu Studio treats the file as a
- * third-party project: it keeps the user's own printer/filament presets and only reads the model,
- * plate membership and the per-object settings written here.
+ * The layout copies what Bambu Studio itself saves (3MF core + production extension, one model
+ * file per object, `Metadata/model_settings.config` for parts and plates, and
+ * `Metadata/project_settings.config` for the printer, process and filament presets). The
+ * Application tag must start with "BambuStudio-": without it Bambu Studio treats the file as a
+ * plain third-party model and ignores the plates and every setting.
+ *
+ * `bambuTemplate.json` is a project_settings.config written by Bambu Studio's own command line
+ * from its system presets (X1 Carbon 0.4 nozzle, 0.20mm Standard, Bambu PLA Basic + PLA Matte):
+ *   bambu-studio --load-settings "machine.json;process.json" --load-filaments "basic.json;matte.json"
+ *                --export-3mf out.3mf model.stl
+ * with each preset JSON flattened through its `inherits` / `include` chain first. `filamentKeys`
+ * lists the settings whose arrays grow with the filament count.
  */
 import JSZip from 'jszip'
 
@@ -14,14 +22,14 @@ export interface Part {
   /** Triangle soup: 9 floats per triangle, millimetres. */
   positions: Float32Array
   /** 1-based filament slot. */
-  extruder: number
+  filament: number
 }
 
 export interface PrintObject {
   name: string
   parts: Part[]
-  /** Per-object layer height in mm (optional). */
-  layerHeight?: number
+  /** Per-object process overrides, e.g. { layer_height: '0.05' }. */
+  settings?: Record<string, string>
 }
 
 export interface Plate {
@@ -29,13 +37,38 @@ export interface Plate {
   objects: PrintObject[]
 }
 
-export interface BedSize {
-  width: number
-  depth: number
+export type FilamentKind = 'basic' | 'matte'
+
+export interface Filament {
+  /** #RRGGBB */
+  color: string
+  kind: FilamentKind
 }
 
-/** Bambu Studio lays plates out in a grid with a gap of 1/5 of the bed size. */
-export const PLATE_GAP = 1 / 5
+export interface BambuTemplate {
+  filamentKeys: string[]
+  settings: Record<string, unknown>
+}
+
+export interface BuildOptions {
+  title: string
+  template: BambuTemplate
+  filaments: Filament[]
+  /** Process settings changed from the system preset, e.g. { initial_layer_print_height: '0.15' }. */
+  processOverrides?: Record<string, string>
+  /** Build plate type as Bambu Studio names it, e.g. 'High Temp Plate' (smooth PEI), 'Textured PEI Plate'. */
+  bedType?: string
+}
+
+export interface BuildResult {
+  blob: Blob
+  /** Names of objects larger than the bed. */
+  oversize: string[]
+  bed: { width: number; depth: number }
+}
+
+/** Bambu Studio lays plates out in a grid, with a gap of 1/5 of the bed between them. */
+const PLATE_GAP = 1 / 5
 
 export function plateColumns(count: number): number {
   const v = Math.sqrt(count)
@@ -43,7 +76,7 @@ export function plateColumns(count: number): number {
   return Math.max(1, v > r ? r + 1 : r)
 }
 
-export function plateOrigin(index: number, count: number, bed: BedSize): { x: number; y: number } {
+export function plateOrigin(index: number, count: number, bed: { width: number; depth: number }): { x: number; y: number } {
   const cols = plateColumns(count)
   return {
     x: (index % cols) * bed.width * (1 + PLATE_GAP),
@@ -69,29 +102,51 @@ const esc = (s: string): string =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
 const num = (n: number): string => {
-  const s = n.toFixed(6)
-  return s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '') : s
+  const s = n.toFixed(5)
+  const t = s.replace(/0+$/, '').replace(/\.$/, '')
+  return t === '-0' ? '0' : t
 }
 
-interface Welded {
-  vertices: string
-  triangles: string
-  triCount: number
-  vertCount: number
+const uuid = (prefix: number, tail: string): string => `${prefix.toString(16).padStart(8, '0')}-${tail}`
+
+export interface Bounds {
+  minX: number
+  maxX: number
+  minY: number
+  maxY: number
+  minZ: number
 }
 
-function weld(pos: Float32Array): Welded {
+function boundsOf(parts: Part[]): Bounds {
+  const b: Bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity, minZ: Infinity }
+  for (const p of parts) {
+    const a = p.positions
+    for (let i = 0; i + 2 < a.length; i += 3) {
+      const x = a[i]!
+      const y = a[i + 1]!
+      const z = a[i + 2]!
+      if (x < b.minX) b.minX = x
+      if (x > b.maxX) b.maxX = x
+      if (y < b.minY) b.minY = y
+      if (y > b.maxY) b.maxY = y
+      if (z < b.minZ) b.minZ = z
+    }
+  }
+  return b
+}
+
+/** Indexed mesh XML, with the object's centre-bottom moved to the origin. */
+function meshXml(pos: Float32Array, dx: number, dy: number, dz: number): { xml: string; faces: number } {
   const index = new Map<string, number>()
   const v: string[] = []
   const t: string[] = []
-  let degenerate = 0
   const idOf = (x: number, y: number, z: number): number => {
     const key = `${x},${y},${z}`
     let i = index.get(key)
     if (i === undefined) {
       i = index.size
       index.set(key, i)
-      v.push(`     <vertex x="${num(x)}" y="${num(y)}" z="${num(z)}"/>`)
+      v.push(`     <vertex x="${num(x - dx)}" y="${num(y - dy)}" z="${num(z - dz)}"/>`)
     }
     return i
   }
@@ -99,199 +154,315 @@ function weld(pos: Float32Array): Welded {
     const a = idOf(pos[o]!, pos[o + 1]!, pos[o + 2]!)
     const b = idOf(pos[o + 3]!, pos[o + 4]!, pos[o + 5]!)
     const c = idOf(pos[o + 6]!, pos[o + 7]!, pos[o + 8]!)
-    if (a === b || b === c || a === c) {
-      degenerate++
-      continue
-    }
+    if (a === b || b === c || a === c) continue
     t.push(`     <triangle v1="${a}" v2="${b}" v3="${c}"/>`)
   }
-  void degenerate
-  return { vertices: v.join('\n'), triangles: t.join('\n'), triCount: t.length, vertCount: index.size }
+  return {
+    xml: `   <mesh>\n    <vertices>\n${v.join('\n')}\n    </vertices>\n    <triangles>\n${t.join('\n')}\n    </triangles>\n   </mesh>`,
+    faces: t.length,
+  }
 }
 
-function objectBounds(obj: PrintObject): { minX: number; maxX: number; minY: number; maxY: number; minZ: number } {
-  let minX = Infinity
-  let maxX = -Infinity
-  let minY = Infinity
-  let maxY = -Infinity
-  let minZ = Infinity
-  for (const p of obj.parts) {
-    const a = p.positions
-    for (let i = 0; i + 2 < a.length; i += 3) {
-      const x = a[i]!
-      const y = a[i + 1]!
-      const z = a[i + 2]!
-      if (x < minX) minX = x
-      if (x > maxX) maxX = x
-      if (y < minY) minY = y
-      if (y > maxY) maxY = y
-      if (z < minZ) minZ = z
+const MODEL_NS =
+  'unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021" xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p"'
+const REL_MODEL = 'http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel'
+const IDENTITY_4X4 = '1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1'
+
+/** project_settings.config: the template with its per-filament arrays rebuilt for `filaments`. */
+export function projectSettings(
+  template: BambuTemplate,
+  filaments: Filament[],
+  processOverrides: Record<string, string> = {},
+): Record<string, unknown> {
+  const s: Record<string, unknown> = structuredClone(template.settings)
+  const n = filaments.length
+  for (const key of template.filamentKeys) {
+    const src = s[key]
+    if (!Array.isArray(src)) continue
+    const stride = src.length / 2 // the template holds two filaments: Basic, then Matte
+    const out: unknown[] = []
+    filaments.forEach((f, i) => {
+      const from = f.kind === 'matte' ? stride : 0
+      for (let k = 0; k < stride; k++) out.push(key === 'filament_self_index' ? String(i + 1) : src[from + k])
+    })
+    s[key] = out
+  }
+  s.filament_colour = filaments.map((f) => f.color.toUpperCase())
+  s.filament_map = filaments.map(() => '1')
+  const flush: string[] = []
+  for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) flush.push(a === b ? '0' : '280')
+  s.flush_volumes_matrix = flush
+  s.flush_volumes_vector = Array.from({ length: n * 2 }, () => '140')
+  const changed = Object.keys(processOverrides)
+  for (const k of changed) s[k] = processOverrides[k]
+  // One entry for the process, one per filament, one for the printer.
+  s.different_settings_to_system = [changed.join(';'), ...filaments.map(() => ''), '']
+  s.inherits_group = Array.from({ length: n + 2 }, () => '')
+  return s
+}
+
+function bedOf(settings: Record<string, unknown>): { width: number; depth: number } {
+  const area = settings.printable_area
+  let w = 0
+  let d = 0
+  if (Array.isArray(area)) {
+    for (const p of area) {
+      const [x, y] = String(p).split('x').map(Number)
+      if (x! > w) w = x!
+      if (y! > d) d = y!
     }
   }
-  return { minX, maxX, minY, maxY, minZ }
+  return { width: w || 256, depth: d || 256 }
 }
 
-export interface Build3mfOptions {
-  bed: BedSize
-  title: string
-  appVersion: string
+const first = (v: unknown): unknown => (Array.isArray(v) ? v[0] : v)
+
+/** Room kept for the prime tower beside a multi-colour object, and clearances to the bed edge. */
+const TOWER_SIZE = 70
+const TOWER_GAP = 10
+const EDGE = 4
+/** X1 / P1 beds keep a front-left corner (18 x 28 mm) free for the filament cutter. */
+const LEFT_MARGIN = 20
+const CUTTER_DEPTH = 30
+
+/**
+ * Where an object's centre goes on its plate. Single-colour objects are centred. Multi-colour
+ * objects need a prime tower, so the tower goes to the right of the object (or behind it), and the
+ * object slides left when that is the only way to make room.
+ */
+export function placeOnPlate(
+  b: Bounds,
+  bed: { width: number; depth: number },
+  multiColour: boolean,
+): { cx: number; cy: number; tower?: { x: number; y: number } } {
+  const w = b.maxX - b.minX
+  const d = b.maxY - b.minY
+  const centre = { cx: bed.width / 2, cy: bed.depth / 2 }
+  if (!multiColour) return centre
+  const need = TOWER_GAP + TOWER_SIZE + EDGE
+  const towerY = Math.max(EDGE, Math.min(bed.depth - TOWER_SIZE - EDGE, bed.depth / 2 - TOWER_SIZE / 2))
+  if (bed.width / 2 + w / 2 + need <= bed.width) {
+    return { ...centre, tower: { x: bed.width / 2 + w / 2 + TOWER_GAP, y: towerY } }
+  }
+  if (bed.depth / 2 + d / 2 + need <= bed.depth) {
+    return { ...centre, tower: { x: bed.width / 2 - TOWER_SIZE / 2, y: bed.depth / 2 + d / 2 + TOWER_GAP } }
+  }
+  // Slide left. Hugging the left edge is fine as long as the object stays behind the cutter area.
+  const cyClear = Math.max(bed.depth / 2, CUTTER_DEPTH + d / 2)
+  const hugs = cyClear + d / 2 <= bed.depth - EDGE
+  const left = hugs ? EDGE : LEFT_MARGIN
+  if (left + w + need <= bed.width) {
+    return { cx: left + w / 2, cy: hugs ? cyClear : bed.depth / 2, tower: { x: left + w + TOWER_GAP, y: towerY } }
+  }
+  return centre // no room: Bambu Studio flags the tower and the user moves it
 }
 
-export interface Build3mfResult {
-  blob: Blob
-  /** Objects wider than the bed, by name. */
-  oversize: string[]
-}
+export async function buildBambuProject(platesIn: Plate[], opts: BuildOptions): Promise<BuildResult> {
+  const plates = platesIn
+    .map((p) => ({
+      ...p,
+      objects: p.objects
+        .map((o) => ({ ...o, parts: o.parts.filter((x) => x.positions.length >= 9) }))
+        .filter((o) => o.parts.length > 0),
+    }))
+    .filter((p) => p.objects.length > 0)
+  if (plates.length === 0) throw new Error('Nothing to export.')
+  if (opts.filaments.length === 0) throw new Error('No filaments given.')
 
-export async function build3mf(plates: Plate[], opts: Build3mfOptions): Promise<Build3mfResult> {
-  const live = plates.filter((p) => p.objects.some((o) => o.parts.some((x) => x.positions.length > 0)))
-  if (live.length === 0) throw new Error('Nothing to export.')
+  const settings = projectSettings(opts.template, opts.filaments, opts.processOverrides)
+  if (opts.bedType) settings.curr_bed_type = opts.bedType
+  const bed = bedOf(settings)
+  const version = String(settings.version ?? '02.00.00.00')
+
+  const zip = new JSZip()
+  const add = (path: string, text: string): void => {
+    zip.file(path, text, { createFolders: false })
+  }
+
+  // Prime tower position per plate (plate-local millimetres); the preset default unless moved.
+  const towerDefault = { x: Number(first(settings.wipe_tower_x)) || 15, y: Number(first(settings.wipe_tower_y)) || 220 }
+  const tower = plates.map(() => towerDefault)
+
   let nextId = 1
-  const resources: string[] = []
+  let objectIndex = 0
+  const rootObjects: string[] = []
   const buildItems: string[] = []
   const objectConfigs: string[] = []
   const plateConfigs: string[] = []
+  const modelRels: string[] = []
+  const cutInfo: string[] = []
   const oversize: string[] = []
 
-  live.forEach((plate, plateIdx) => {
-    const origin = plateOrigin(plateIdx, live.length, opts.bed)
+  plates.forEach((plate, plateIdx) => {
+    const origin = plateOrigin(plateIdx, plates.length, bed)
     const instances: string[] = []
     for (const obj of plate.objects) {
-      const parts = obj.parts.filter((p) => p.positions.length > 0)
-      if (parts.length === 0) continue
-      const b = objectBounds({ ...obj, parts })
-      if (b.maxX - b.minX > opts.bed.width || b.maxY - b.minY > opts.bed.depth) oversize.push(obj.name)
-      const tx = origin.x + opts.bed.width / 2 - (b.minX + b.maxX) / 2
-      const ty = origin.y + opts.bed.depth / 2 - (b.minY + b.maxY) / 2
-      const tz = -b.minZ
+      objectIndex++
+      const b = boundsOf(obj.parts)
+      if (b.maxX - b.minX > bed.width || b.maxY - b.minY > bed.depth) oversize.push(obj.name)
+      const cx = (b.minX + b.maxX) / 2
+      const cy = (b.minY + b.maxY) / 2
 
-      const partIds: number[] = []
+      const path = `3D/Objects/object_${objectIndex}.model`
+      const meshObjects: string[] = []
+      const components: string[] = []
       const partConfigs: string[] = []
-      for (const part of parts) {
-        const w = weld(part.positions)
+      let faces = 0
+      obj.parts.forEach((part, partIdx) => {
         const id = nextId++
-        partIds.push(id)
-        resources.push(
-          `  <object id="${id}" type="model">\n   <mesh>\n    <vertices>\n${w.vertices}\n    </vertices>\n    <triangles>\n${w.triangles}\n    </triangles>\n   </mesh>\n  </object>`,
+        const m = meshXml(part.positions, cx, cy, b.minZ)
+        faces += m.faces
+        meshObjects.push(
+          `  <object id="${id}" p:UUID="${uuid(objectIndex * 0x10000 + partIdx, '81cb-4c03-9d28-80fed5dfa1dc')}" type="model">\n${m.xml}\n  </object>`,
+        )
+        components.push(
+          `    <component p:path="/${path}" objectid="${id}" p:UUID="${uuid(objectIndex * 0x10000 + partIdx, 'b206-40ff-9872-83e8017abed1')}" transform="1 0 0 0 1 0 0 0 1 0 0 0"/>`,
         )
         partConfigs.push(
           `    <part id="${id}" subtype="normal_part">\n` +
-            `     <metadata key="name" value="${esc(part.name)}"/>\n` +
-            `     <metadata key="matrix" value="1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1"/>\n` +
-            `     <metadata key="extruder" value="${part.extruder}"/>\n` +
-            `     <mesh_stat face_count="${w.triCount}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n` +
+            `      <metadata key="name" value="${esc(part.name)}"/>\n` +
+            `      <metadata key="matrix" value="${IDENTITY_4X4}"/>\n` +
+            `      <metadata key="extruder" value="${part.filament}"/>\n` +
+            `      <mesh_stat face_count="${m.faces}" edges_fixed="0" degenerate_facets="0" facets_removed="0" facets_reversed="0" backwards_edges="0"/>\n` +
             `    </part>`,
         )
-      }
+      })
+      add(
+        path,
+        `<?xml version="1.0" encoding="UTF-8"?>\n<model ${MODEL_NS}>\n <metadata name="BambuStudio:3mfVersion">1</metadata>\n <resources>\n${meshObjects.join('\n')}\n </resources>\n <build/>\n</model>\n`,
+      )
+      modelRels.push(` <Relationship Target="/${path}" Id="rel-${objectIndex}" Type="${REL_MODEL}"/>`)
+
       const objId = nextId++
-      resources.push(
-        `  <object id="${objId}" type="model">\n   <components>\n${partIds
-          .map((id) => `    <component objectid="${id}"/>`)
-          .join('\n')}\n   </components>\n  </object>`,
+      rootObjects.push(
+        `  <object id="${objId}" p:UUID="${uuid(objectIndex, '61cb-4c03-9d28-80fed5dfa1dc')}" type="model">\n   <components>\n${components.join('\n')}\n   </components>\n  </object>`,
       )
+      const place = placeOnPlate(b, bed, new Set(obj.parts.map((x) => x.filament)).size > 1)
+      if (place.tower) tower[plateIdx] = place.tower
+      const tx = origin.x + place.cx
+      const ty = origin.y + place.cy
       buildItems.push(
-        `  <item objectid="${objId}" transform="1 0 0 0 1 0 0 0 1 ${num(tx)} ${num(ty)} ${num(tz)}" printable="1"/>`,
+        `  <item objectid="${objId}" p:UUID="${uuid(objId, 'b1ec-4553-aec9-835e5b724bb4')}" transform="1 0 0 0 1 0 0 0 1 ${num(tx)} ${num(ty)} 0" printable="1"/>`,
       )
+      const extra = Object.entries(obj.settings ?? {})
+        .map(([k, v]) => `    <metadata key="${esc(k)}" value="${esc(v)}"/>\n`)
+        .join('')
       objectConfigs.push(
         `  <object id="${objId}">\n` +
-          `   <metadata key="name" value="${esc(obj.name)}"/>\n` +
-          `   <metadata key="extruder" value="1"/>\n` +
-          (obj.layerHeight ? `   <metadata key="layer_height" value="${num(obj.layerHeight)}"/>\n` : '') +
+          `    <metadata key="name" value="${esc(obj.name)}"/>\n` +
+          `    <metadata key="extruder" value="${obj.parts[0]!.filament}"/>\n` +
+          extra +
+          `    <metadata face_count="${faces}"/>\n` +
           partConfigs.join('\n') +
           `\n  </object>`,
       )
       instances.push(
-        `   <model_instance>\n    <metadata key="object_id" value="${objId}"/>\n    <metadata key="instance_id" value="0"/>\n    <metadata key="identify_id" value="${100 + objId}"/>\n   </model_instance>`,
+        `    <model_instance>\n      <metadata key="object_id" value="${objId}"/>\n      <metadata key="instance_id" value="0"/>\n      <metadata key="identify_id" value="${100 + objId}"/>\n    </model_instance>`,
       )
+      cutInfo.push(` <object id="${objectIndex}">\n  <cut_id id="0" check_sum="1" connectors_cnt="0"/>\n </object>`)
     }
     plateConfigs.push(
-      `  <plate>\n   <metadata key="plater_id" value="${plateIdx + 1}"/>\n   <metadata key="plater_name" value="${esc(plate.name)}"/>\n   <metadata key="locked" value="false"/>\n${instances.join('\n')}\n  </plate>`,
+      `  <plate>\n` +
+        `    <metadata key="plater_id" value="${plateIdx + 1}"/>\n` +
+        `    <metadata key="plater_name" value="${esc(plate.name)}"/>\n` +
+        `    <metadata key="locked" value="false"/>\n` +
+        `    <metadata key="filament_map_mode" value="Auto For Flush"/>\n` +
+        `${instances.join('\n')}\n  </plate>`,
     )
   })
 
   const date = new Date().toISOString().slice(0, 10)
-  const model =
-    `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" xmlns:BambuStudio="http://schemas.bambulab.com/package/2021">\n` +
-    ` <metadata name="Application">LithoLab-${esc(opts.appVersion)}</metadata>\n` +
-    ` <metadata name="BambuStudio:3mfVersion">1</metadata>\n` +
-    ` <metadata name="Title">${esc(opts.title)}</metadata>\n` +
-    ` <metadata name="CreationDate">${date}</metadata>\n` +
-    ` <metadata name="ModificationDate">${date}</metadata>\n` +
-    ` <resources>\n${resources.join('\n')}\n </resources>\n` +
-    ` <build>\n${buildItems.join('\n')}\n </build>\n` +
-    `</model>\n`
+  const meta = (name: string, value = ''): string => ` <metadata name="${name}">${esc(value)}</metadata>\n`
+  add(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n <Default Extension="png" ContentType="image/png"/>\n <Default Extension="gcode" ContentType="text/x.gcode"/>\n</Types>`,
+  )
+  add(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="${REL_MODEL}"/>\n</Relationships>`,
+  )
+  add(
+    '3D/3dmodel.model',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<model ${MODEL_NS}>\n` +
+      meta('Application', `BambuStudio-${version}`) +
+      meta('BambuStudio:3mfVersion', '1') +
+      meta('Copyright') +
+      meta('CreationDate', date) +
+      meta('Description') +
+      meta('Designer') +
+      meta('DesignerCover') +
+      meta('DesignerUserId') +
+      meta('License') +
+      meta('ModificationDate', date) +
+      meta('Origin') +
+      meta('ProfileCover') +
+      meta('ProfileDescription') +
+      meta('ProfileTitle') +
+      meta('Title', opts.title) +
+      ` <resources>\n${rootObjects.join('\n')}\n </resources>\n` +
+      ` <build p:UUID="2c7c17d8-22b5-4d84-8835-1976022ea369">\n${buildItems.join('\n')}\n </build>\n</model>\n`,
+  )
+  add(
+    '3D/_rels/3dmodel.model.rels',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n${modelRels.join('\n')}\n</Relationships>`,
+  )
+  add(
+    'Metadata/model_settings.config',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${objectConfigs.join('\n')}\n${plateConfigs.join('\n')}\n  <assemble>\n  </assemble>\n</config>\n`,
+  )
+  settings.wipe_tower_x = tower.map((t) => num(t.x))
+  settings.wipe_tower_y = tower.map((t) => num(t.y))
+  add('Metadata/project_settings.config', JSON.stringify(settings, null, 4))
+  add(
+    'Metadata/slice_info.config',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <header>\n    <header_item key="X-BBL-Client-Type" value="slicer"/>\n    <header_item key="X-BBL-Client-Version" value="${esc(version)}"/>\n  </header>\n</config>\n`,
+  )
+  add('Metadata/cut_information.xml', `<?xml version="1.0" encoding="utf-8"?>\n<objects>\n${cutInfo.join('\n')}\n</objects>\n`)
+  const seq: Record<string, unknown> = {}
+  plates.forEach((_, i) => {
+    seq[`plate_${i + 1}`] = { nozzle_sequence: [], optimal_assignment: [], sequence: [] }
+  })
+  add('Metadata/filament_sequence.json', JSON.stringify(seq))
 
-  const settings = `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${objectConfigs.join('\n')}\n${plateConfigs.join('\n')}\n</config>\n`
-
-  const contentTypes =
-    `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n` +
-    ` <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n` +
-    ` <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n` +
-    ` <Default Extension="config" ContentType="text/xml"/>\n` +
-    ` <Default Extension="txt" ContentType="text/plain"/>\n` +
-    `</Types>`
-  const rels =
-    `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n` +
-    ` <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n` +
-    `</Relationships>`
-
-  const zip = new JSZip()
-  const f = { createFolders: false }
-  zip.file('[Content_Types].xml', contentTypes, f)
-  zip.file('_rels/.rels', rels, f)
-  zip.file('3D/3dmodel.model', model, f)
-  zip.file('Metadata/model_settings.config', settings, f)
   const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } })
-  return { blob, oversize }
+  return { blob, oversize, bed }
 }
 
-/* ---------- lithophane layer -> filament slot mapping ---------- */
+/* ---------- lithophane layers -> filament slots ---------- */
 
 export interface LayerFile {
-  /** e.g. "layer-Cyan", "layer-2-Cyan", "layer-plate", "layer-border", "layer-texture-White" */
+  /** STL name without folder or extension, e.g. "layer-Cyan [PLA Basic]", "layer-plate". */
   name: string
   positions: Float32Array
 }
 
-export interface FilamentLegend {
-  slot: number
-  color: string
+/** One filament slot of the lithophane: the colours loaded into it, in swap order. */
+export interface ColorSlot {
+  names: string[]
+  hexes: string[]
+  /** The layer STL name this slot prints, after "layer-" (and an optional "<n>-" prefix). */
+  file: string
 }
 
+export const filamentKind = (name: string): FilamentKind => (/matte/i.test(name) ? 'matte' : 'basic')
+
 /**
- * Gives every distinct colour its own filament slot (in order of first appearance). The base
- * plate, border and texture print in the white filament (the colour the texture layer names, else
- * a colour called "white", else slot 1).
+ * Assigns every lithophane layer to a filament. Each colour slot gets its own filament; the base
+ * plate, border and texture print in white (the slot holding #FFFFFF, else the last slot).
  */
-export function mapLithoLayers(files: LayerFile[]): { parts: Part[]; legend: FilamentLegend[] } {
-  const colourOf = (n: string): string | null => {
-    if (n === 'layer-plate' || n === 'layer-border') return null
-    return n.replace(/^layer-texture-/, '').replace(/^layer-(\d+-)?/, '')
+export function mapLithoLayers(files: LayerFile[], slots: ColorSlot[]): { parts: Part[]; filaments: Filament[] } {
+  const filaments: Filament[] = slots.map((s) => ({ color: s.hexes[0] ?? '#FFFFFF', kind: filamentKind(s.names[0] ?? '') }))
+  let white = slots.findIndex((s) => s.hexes.some((h) => h.toUpperCase() === '#FFFFFF'))
+  if (white < 0) white = slots.length - 1
+  if (white < 0) {
+    filaments.push({ color: '#FFFFFF', kind: 'basic' })
+    white = 0
   }
-  const colours: string[] = []
-  const add = (c: string): number => {
-    let i = colours.indexOf(c)
-    if (i < 0) {
-      colours.push(c)
-      i = colours.length - 1
-    }
-    return i + 1
-  }
-  const texture = files.find((f) => f.name.startsWith('layer-texture-'))
-  for (const f of files) {
-    const c = colourOf(f.name)
-    if (c) add(c)
-  }
-  const white = texture
-    ? colourOf(texture.name)!
-    : colours.find((c) => /white/i.test(c)) ?? colours[0] ?? 'Base'
-  const baseSlot = add(white)
   const parts = files.map((f) => {
-    const c = colourOf(f.name)
-    return { name: f.name.replace(/^layer-/, ''), positions: f.positions, extruder: c ? add(c) : baseSlot }
+    const rest = f.name.replace(/^layer-/, '')
+    let slot = slots.findIndex((s) => rest === s.file || rest.replace(/^\d+-/, '') === s.file)
+    if (slot < 0) slot = white
+    return { name: rest, positions: f.positions, filament: slot + 1 }
   })
-  return { parts, legend: colours.map((color, i) => ({ slot: i + 1, color })) }
+  return { parts, filaments }
 }

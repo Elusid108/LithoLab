@@ -1,5 +1,13 @@
 import JSZip from 'jszip'
-import { build3mf, mapLithoLayers, parseBinaryStl, type Plate } from '../export/threeMf.ts'
+import {
+  buildBambuProject,
+  mapLithoLayers,
+  parseBinaryStl,
+  type BambuTemplate,
+  type Filament,
+  type LayerFile,
+  type Plate,
+} from '../export/threeMf.ts'
 import { initResetMenu } from '../resetMenu.ts'
 import {
   DEFAULT_STACK,
@@ -27,7 +35,7 @@ import {
 import { LAYER_ORDER, StackViewer, type LayerId, type ViewMode } from '../frame/preview/viewer.ts'
 import { renderProfileSketch } from '../frame/ui/profileSketch.ts'
 import { lithoBridge } from '../litho/bridge.ts'
-import { buildExportZip, exportDownload, getLithoArtwork, getLithoOutline, lithoPreviewsReady } from '../litho/main.ts'
+import { buildExportZip, exportDownload, getLithoArtwork, getLithoOutline, lithoPreviewsReady, type LithoExport } from '../litho/main.ts'
 import { downloadBlob, safeFileName } from '../litho/util/fileName.ts'
 import { drawingToDxf, drawingToSvg, type LaserDrawing } from '../panel/laserFile.ts'
 import { DEFAULT_ROUTER, buildRouterJob, routerSetupSheet, routerToDxf, routerToSvg, type RouterJob, type RouterSettings } from '../panel/routerFile.ts'
@@ -393,60 +401,101 @@ async function downloadAll(): Promise<void> {
   }
 }
 
-/** Bambu Studio bed (X1/P1/A1 series): plates are laid out from this size. */
-const BED = { width: 256, depth: 256 }
+/** Filament for the backer and frame plates: its own slot, so it never clashes with a lithophane colour. */
+const FRAME_FILAMENT = { color: '#2B2629', kind: 'basic' as const }
 
-async function export3mf(): Promise<void> {
-  const btn = $<HTMLButtonElement>('btn3mf')
+/**
+ * Second download: the same ZIP as "Download all files", but the printable parts come as one
+ * Bambu Studio project (.3mf) instead of the stl/ folder. Lithophane, backer and frame each get
+ * their own plate, with filaments and layer heights already set.
+ */
+async function downloadBambuZip(): Promise<void> {
+  const btn = $<HTMLButtonElement>('btnBambu')
   btn.disabled = true
   try {
-    const files = await extraFiles()
-    const plates: Plate[] = []
-    let legend = ''
-    let layerHeight: number | undefined
+    let zip: JSZip
+    let litho: LithoExport | null = null
     let base = safeFileName(lithoName)
-
     if (lithoPreviewsReady()) {
-      const built = await buildExportZip(false)
-      if (!built) return
-      base = built.base
-      layerHeight = built.layerHeight
-      setStatus('Packing 3MF…', true)
-      const zip = await JSZip.loadAsync(built.zip)
-      const layers: { name: string; positions: Float32Array }[] = []
-      for (const [path, entry] of Object.entries(zip.files)) {
-        if (entry.dir || !/^stl\/layer-.*\.stl$/.test(path)) continue
-        layers.push({ name: path.slice(4, -4), positions: parseBinaryStl(await entry.async('arraybuffer')) })
-      }
-      const mapped = mapLithoLayers(layers)
-      legend = mapped.legend.map((l) => `Filament ${l.slot}: ${l.color}`).join(', ')
-      plates.push({ name: 'Lithophane', objects: [{ name: base, parts: mapped.parts, layerHeight }] })
+      litho = await buildExportZip(true)
+      if (!litho) return
+      base = litho.base
+      zip = await JSZip.loadAsync(litho.zip)
+    } else {
+      zip = new JSZip()
+      for (const [name, blob] of Object.entries(await extraFiles())) zip.file(name, blob)
     }
-    const single = async (key: string, name: string): Promise<Plate | null> => {
-      const blob = files[key]
-      if (!blob) return null
-      const positions = parseBinaryStl(await blob.arrayBuffer())
-      return { name, objects: [{ name, parts: [{ name: name.toLowerCase(), positions, extruder: 1 }] }] }
+    setStatus('Building the Bambu Studio project…', true)
+    const mesh = async (path: string): Promise<Float32Array | null> => {
+      const entry = zip.file(path)
+      return entry ? parseBinaryStl(await entry.async('arraybuffer')) : null
     }
-    for (const p of [await single('stl/backer.stl', 'Backer'), await single('stl/frame.stl', 'Frame')]) if (p) plates.push(p)
+
+    const plates: Plate[] = []
+    let filaments: Filament[] = []
+    const layers: LayerFile[] = []
+    for (const entry of zip.file(/^stl\/layer-.*\.stl$/)) {
+      layers.push({ name: entry.name.slice(4, -4), positions: parseBinaryStl(await entry.async('arraybuffer')) })
+    }
+    if (layers.length && litho) {
+      const mapped = mapLithoLayers(layers, litho.slots)
+      filaments = mapped.filaments
+      plates.push({
+        name: 'Lithophane',
+        objects: [
+          {
+            name: base,
+            parts: mapped.parts,
+            settings: { layer_height: mm(litho.layerHeight), sparse_infill_density: '100%' },
+          },
+        ],
+      })
+    }
+    const backer = await mesh('stl/backer.stl')
+    const frame = await mesh('stl/frame.stl')
+    if (backer || frame) filaments.push(FRAME_FILAMENT)
+    const slot = filaments.length
+    if (backer) plates.push({ name: 'Backer', objects: [{ name: 'Backer', parts: [{ name: 'Backer', positions: backer, filament: slot }] }] })
+    if (frame) plates.push({ name: 'Frame', objects: [{ name: 'Frame', parts: [{ name: 'Frame', positions: frame, filament: slot }] }] })
     if (plates.length === 0) {
-      setStatus('Nothing to export yet. Check the notes for each layer.')
+      setStatus('Nothing printable to export yet. Check the notes for each layer.')
       return
     }
-    const { blob, oversize } = await build3mf(plates, { bed: BED, title: base, appVersion: __APP_VERSION__ })
-    downloadBlob(blob, `${base}.3mf`)
-    const bits = [`Exported ${plates.length} plate${plates.length === 1 ? '' : 's'} to ${base}.3mf.`]
-    if (!lithoPreviewsReady()) bits.push('Generate previews first to include the lithophane.')
-    if (legend) bits.push(`${legend}.`)
-    if (oversize.length) bits.push(`Larger than the ${BED.width} mm bed: ${oversize.join(', ')}.`)
+
+    const template = (await import('../export/bambuTemplate.json')).default as unknown as BambuTemplate
+    const project = await buildBambuProject(plates, {
+      title: base,
+      template,
+      filaments,
+      processOverrides: litho && layers.length ? { initial_layer_print_height: mm(litho.plateThickness) } : {},
+      bedType: 'High Temp Plate',
+    })
+
+    const projectName = `${base}.3mf`
+    for (const path of Object.keys(zip.files)) if (path.startsWith('stl/')) zip.remove(path)
+    zip.file(projectName, project.blob, { compression: 'STORE' })
+    const notes = zip.file('assembly.txt')
+    if (notes) {
+      const text = await notes.async('string')
+      zip.file('assembly.txt', text.replace(/stl\/(backer|frame)\.stl/g, projectName))
+    }
+    const out = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
+    downloadBlob(out, `${base}-bambu.zip`)
+
+    const bits = [`Downloaded ${base}-bambu.zip with ${projectName}: ${plates.map((p) => p.name.toLowerCase()).join(', ')} on separate plates.`]
+    if (!litho) bits.push('Generate previews first to include the lithophane.')
+    if (project.oversize.length) bits.push(`Larger than the ${project.bed.width} mm bed: ${project.oversize.join(', ')}.`)
     setStatus(bits.join(' '))
   } catch (e) {
     console.error(e)
-    setStatus(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`)
+    setStatus(`Bambu Studio export failed: ${e instanceof Error ? e.message : String(e)}`)
   } finally {
     btn.disabled = false
   }
 }
+
+/** Millimetres as Bambu Studio writes them: no trailing zeros. */
+const mm = (n: number): string => String(Number(n.toFixed(4)))
 
 /* ---------- rendering ---------- */
 
@@ -851,7 +900,7 @@ export function startApp(): void {
     if (t) void downloadOne(t.dataset.dl!)
   })
   $('btnDownloadAll').addEventListener('click', () => void downloadAll())
-  $('btn3mf').addEventListener('click', () => void export3mf())
+  $('btnBambu').addEventListener('click', () => void downloadBambuZip())
 
   lithoBridge.onChange = () => {
     if (!readingLitho) scheduleBuild(600)

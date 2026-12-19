@@ -73,7 +73,7 @@ import {
   loadOutpaintSourceBlob,
   saveOutpaintSourceBlob,
 } from './project/outpaintSourceStore'
-import { downloadBlob, extForImageBlob, safeFileName } from './util/fileName'
+import { downloadBlob, extForImageBlob, safeFileName, sanitizeFilename } from './util/fileName'
 
 let currentPaletteJson: PaletteJson = loadStoredPalette(
   JSON.parse(JSON.stringify(defaultPalette)) as PaletteJson,
@@ -3221,16 +3221,28 @@ async function exportDownload(): Promise<void> {
   if (built) downloadBlob(built.zip, `${built.base}.zip`)
 }
 
+/** The export ZIP plus what a slicer project needs to know about the lithophane layers. */
+export interface LithoExport {
+  zip: Blob
+  base: string
+  /** Colour layer thickness: the layer height the lithophane must print at. */
+  layerHeight: number
+  /** Base plate thickness: the first layer height. */
+  plateThickness: number
+  /** One entry per filament slot, in the order the layer STLs are written. */
+  slots: { names: string[]; hexes: string[]; file: string }[]
+}
+
 /**
- * Builds the lithophane STL zip. With `full` false only the STL layers are needed (3MF export),
- * so the project pack, originals and frame/laser files are skipped. Shows the progress dialog.
+ * Builds the export ZIP (STL layers, previews, project, originals, frame and laser files) and
+ * shows the progress dialog. With `full` false only the STL layers are built.
  */
-async function buildExportZip(full: boolean): Promise<{ zip: Blob; base: string; layerHeight: number } | null> {
+async function buildExportZip(full: boolean): Promise<LithoExport | null> {
   if (!state.pixelData) {
     void window.alert('Generate previews first.')
     return null
   }
-  let result: { zip: Blob; base: string; layerHeight: number } | null = null
+  let result: LithoExport | null = null
   ui.show()
   ui.update(5, 'Preparing…', '')
   try {
@@ -3293,7 +3305,16 @@ async function buildExportZip(full: boolean): Promise<{ zip: Blob; base: string;
         : null,
       onProgress: mapExportStlProgress,
     })
-    result = { zip: zipBlob, base, layerHeight: gen.colorPixelLayerThickness }
+    result = {
+      zip: zipBlob,
+      base,
+      layerHeight: gen.colorPixelLayerThickness,
+      plateThickness: gen.plateThickness,
+      slots: palette.hexColorGroupList().map((hexes) => {
+        const names = hexes.map((h) => palette.getColorName(h))
+        return { names, hexes: [...hexes], file: sanitizeFilename(names.join('+')) }
+      }),
+    }
     ui.update(100, 'Done', '')
   } catch (e) {
     console.error(e)

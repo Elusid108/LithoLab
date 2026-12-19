@@ -8,6 +8,7 @@ import { runTextureRowTransparent } from '../csg/csgThreadTextureTransparent'
 import { CSGWorkData } from '../csg/csgWorkData'
 import { BinaryStlBuilder } from '../csg/stl'
 import { hasATransparentPixel } from '../util/imageUtil'
+import { sanitizeFilename } from '../util/fileName'
 import { emitMaskPrism, emitRingPrism, emitSilhouettePrism, type PrismOptions } from '../csg/csgPolyPrism'
 import {
   buildBorderRingPolygons,
@@ -399,8 +400,4 @@ function polygonSpanX(set: PolygonSet): number {
   }
   if (!isFinite(minX) || !isFinite(maxX)) return 0
   return maxX - minX
-}
-
-function sanitizeFilename(s: string): string {
-  return s.replace(/[<>:"/\\|?*]/g, '_')
 }

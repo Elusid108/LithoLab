@@ -4,6 +4,11 @@ export function safeFileName(name: string, fallback = 'Lithophane'): string {
   return cleaned.length > 0 ? cleaned : fallback
 }
 
+/** Replace characters that are not allowed in file names (keeps spaces and brackets). */
+export function sanitizeFilename(s: string): string {
+  return s.replace(/[<>:"/\\|?*]/g, '_')
+}
+
 export function extForImageBlob(blob: Blob): 'jpg' | 'png' | 'webp' {
   const t = blob.type.toLowerCase()
   if (t.includes('jpeg') || t.includes('jpg')) return 'jpg'
