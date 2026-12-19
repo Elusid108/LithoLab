@@ -1,5 +1,5 @@
 @echo off
-title LithoLab Dev Server
+title LithoLab
 
 cd /d "%~dp0"
 
@@ -16,15 +16,9 @@ if errorlevel 1 goto :install_failed
 goto :run
 
 :run
-echo.
-echo Starting LithoLab dev server...
-echo Browser will open at http://localhost:5173/LithoLab/
-echo Press Ctrl+C in this window to stop the server.
-echo.
-call npm run dev -- --open /LithoLab/
-echo.
-echo Dev server stopped.
-pause
+rem Start the dev server hidden; it stops itself when the browser tab is closed.
+rem Server log: %TEMP%\lithoLab-server.log
+start "" wscript //nologo "%~dp0launch-hidden.vbs"
 exit /b 0
 
 :no_node
