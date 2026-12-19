@@ -186,6 +186,8 @@ function $(id: string): HTMLElement | null {
   return document.getElementById(id)
 }
 
+import { initPreviewZoom } from './previewZoom'
+import { getThemePref, setThemePref, type ThemePref } from '../theme'
 const API_KEY_STORAGE = 'cmyk_api_key'
 const TEXT_MODEL_STORAGE = 'pixestl_selected_text_model'
 const IMAGE_MODEL_STORAGE = 'pixestl_selected_image_model'
@@ -2104,6 +2106,8 @@ function bindSettingsModels(): void {
 }
 
 function openSettings(): void {
+  const themeSel = $('themeSelect') as HTMLSelectElement | null
+  if (themeSel) themeSel.value = getThemePref()
   const overlay = $('settingsOverlay') as HTMLElement | null
   const apiInput = $('apiKeyInput') as HTMLInputElement | null
   if (overlay) overlay.style.display = 'flex'
@@ -3427,6 +3431,10 @@ function init(): void {
 
   bindSettingsModels()
   updateSettingsModelUI()
+  initPreviewZoom()
+  ;($('themeSelect') as HTMLSelectElement | null)?.addEventListener('change', (e) =>
+    setThemePref((e.target as HTMLSelectElement).value as ThemePref),
+  )
   if (state.apiKey.trim()) {
     void fetchModels(state.apiKey)
   }

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { PlanVertex } from '../geom/types.ts'
+import { isDark, onThemeChange } from '../../theme.ts'
 
 export type LayerId = 'frame' | 'glass' | 'litho' | 'panel' | 'led' | 'backer'
 
@@ -87,6 +88,8 @@ export class StackViewer {
     }
     this.addLights()
     this.addGround()
+    this.applyTheme(isDark())
+    onThemeChange((d) => this.applyTheme(d))
 
     this.resizeObserver = new ResizeObserver(() => this.resize())
     this.resizeObserver.observe(host)
@@ -327,8 +330,20 @@ export class StackViewer {
     this.scene.add(fill)
   }
 
+  private grid: THREE.GridHelper | null = null
+
+  private applyTheme(dark: boolean): void {
+    this.scene.background = new THREE.Color(dark ? 0x1b171e : 0xe4e0e2)
+    const mats = this.grid?.material
+    if (Array.isArray(mats)) {
+      mats[0].color.set(dark ? 0x3a343e : 0xcdc6ca)
+      mats[1].color.set(dark ? 0x2c2731 : 0xd8d2d5)
+    }
+  }
+
   private addGround(): void {
     const grid = new THREE.GridHelper(600, 30, 0xcdc6ca, 0xd8d2d5)
+    this.grid = grid
     grid.rotation.x = Math.PI / 2
     grid.position.z = -0.05
     this.scene.add(grid)

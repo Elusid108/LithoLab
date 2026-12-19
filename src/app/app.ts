@@ -1,4 +1,5 @@
 import JSZip from 'jszip'
+import { initResetMenu } from '../resetMenu.ts'
 import {
   DEFAULT_STACK,
   FIT_PRESETS,
@@ -743,6 +744,11 @@ function onFieldChange(el: HTMLInputElement | HTMLSelectElement): void {
 }
 
 export function startApp(): void {
+  initResetMenu((path) => {
+    let o: unknown = defaults()
+    for (const k of path.split('.')) o = (o as Record<string, unknown> | undefined)?.[k]
+    return typeof o === 'number' || typeof o === 'string' ? String(o) : undefined
+  })
   const profileSel = $<HTMLSelectElement>('profileSelect')
   profileSel.innerHTML = PROFILE_GROUPS.map(
     (g) =>

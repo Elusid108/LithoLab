@@ -5,6 +5,14 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>LithoLab</title>
+    <script>
+      (function () {
+        var t = null;
+        try { t = localStorage.getItem('litholab_theme'); } catch (e) {}
+        var dark = t === 'dark' || ((t === null || t === 'system') && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet" />
@@ -90,6 +98,14 @@
             rel="noopener noreferrer"
             class="settings-link"
             >Get a free API Key at Google AI Studio &rarr;</a>
+        </div>
+        <div class="input-group" style="text-align: left">
+          <label for="themeSelect">Appearance</label>
+          <select id="themeSelect" class="text-input">
+            <option value="system">Follow browser</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
         </div>
         <div id="settingsModelsRow" class="input-group settings-models-row" style="text-align: left">
           <div class="settings-models-refresh">
@@ -260,8 +276,8 @@
           </div>
           <div class="output-section">
             <div class="preview-grid">
-              <div class="channel-card"><h4>Combined colour preview</h4><canvas id="colorPreviewCanvas"></canvas></div>
-              <div class="channel-card"><h4>Texture preview</h4><canvas id="texturePreviewCanvas"></canvas></div>
+              <div class="channel-card"><h4>Combined colour preview</h4><canvas id="colorPreviewCanvas"></canvas><button type="button" class="expand-btn" data-canvas="colorPreviewCanvas" data-title="Combined colour preview" title="View full screen" aria-label="View combined colour preview full screen"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4v4M6 14H2v-4M14 2l-5 5M2 14l5-5"/></svg></button></div>
+              <div class="channel-card"><h4>Texture preview</h4><canvas id="texturePreviewCanvas"></canvas><button type="button" class="expand-btn" data-canvas="texturePreviewCanvas" data-title="Texture preview" title="View full screen" aria-label="View texture preview full screen"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2h4v4M6 14H2v-4M14 2l-5 5M2 14l5-5"/></svg></button></div>
             </div>
           </div>
         </div>
@@ -434,9 +450,9 @@
               <input type="number" id="inpBorderOverlap" class="dim-input" step="0.01" min="0" value="0.4" onchange="onBorderOverlapChange()" />
             </div>
           </div>
-          <p style="font-size: 11px; color: var(--ink-3); margin: -4px 0 8px 0">Border height is Z-thickness of the white ring. Overlap shifts the ring inward to close gaps; width stays the same.</p>
+          <p class="dim-hint">Border height is Z-thickness of the white ring. Overlap shifts the ring inward to close gaps; width stays the same.</p>
 
-          <h3 style="margin: 16px 0 8px 0; font-size: 13px">Color Generation</h3>
+          <h3 class="section-sub">Color Generation</h3>
 
           <div class="input-group" style="margin-top: 12px">
             <label>Palette</label>
@@ -476,14 +492,14 @@
           <div class="dim-row">
             <div class="dim-group">
               <span class="dim-label">Mode</span>
-              <select id="selPixelMode" class="unit-toggle" style="width: 100%; padding: 8px; margin-top: 4px" onchange="onPreviewSettingsChange()">
+              <select id="selPixelMode" class="unit-toggle" style="width: 100%" onchange="onPreviewSettingsChange()">
                 <option value="ADDITIVE">ADDITIVE</option>
                 <option value="FULL">FULL</option>
               </select>
             </div>
             <div class="dim-group">
               <span class="dim-label">Color distance</span>
-              <select id="selColorDistance" class="unit-toggle" style="width: 100%; padding: 8px; margin-top: 4px" onchange="onPreviewSettingsChange()">
+              <select id="selColorDistance" class="unit-toggle" style="width: 100%" onchange="onPreviewSettingsChange()">
                 <option value="CIELab">CIELab</option>
                 <option value="RGB">RGB</option>
               </select>
