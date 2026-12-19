@@ -8,14 +8,13 @@
  * Application tag must start with "BambuStudio-": without it Bambu Studio treats the file as a
  * plain third-party model and ignores the plates and every setting.
  *
- * `bambuTemplate.json` is a project_settings.config written by Bambu Studio's own command line
- * from its system presets (X1 Carbon 0.2 nozzle, 0.06mm High Quality, Bambu PLA Basic + PLA Matte):
- *   bambu-studio --load-settings "machine.json;process.json" --load-filaments "basic.json;matte.json"
- *                --export-3mf out.3mf model.stl
- * with each preset JSON flattened through its `inherits` / `include` chain first. `filamentKeys`
- * lists the settings whose arrays grow with the filament count.
+ * The printer, process and filament settings are not shipped with LithoLab. They come from a
+ * template: any project the user saved from their own Bambu Studio, with the printer, process and
+ * filaments they print lithophanes with (see `readBambuTemplate`). The export keeps those settings
+ * and only rebuilds the filament list and the few values LithoLab knows better.
  */
 import JSZip from 'jszip'
+import { FILAMENT_KEYS } from './filamentKeys.ts'
 
 export interface Part {
   name: string
@@ -45,9 +44,58 @@ export interface Filament {
   kind: FilamentKind
 }
 
+/** Settings read from a project saved by Bambu Studio (its Metadata/project_settings.config). */
 export interface BambuTemplate {
-  filamentKeys: string[]
   settings: Record<string, unknown>
+}
+
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : [])
+
+/** Reads the settings out of a Bambu Studio project (.3mf) so it can serve as the export template. */
+export async function readBambuTemplate(file: ArrayBuffer | Uint8Array | Blob): Promise<BambuTemplate> {
+  let zip: JSZip
+  try {
+    zip = await JSZip.loadAsync(file)
+  } catch {
+    throw new Error('This is not a .3mf file.')
+  }
+  const entry = zip.file('Metadata/project_settings.config')
+  if (!entry) throw new Error('This .3mf has no project settings. Save it from Bambu Studio with File > Save Project.')
+  let settings: unknown
+  try {
+    settings = JSON.parse(await entry.async('string'))
+  } catch {
+    throw new Error('The project settings in this .3mf could not be read.')
+  }
+  return checkBambuTemplate({ settings: settings as Record<string, unknown> })
+}
+
+/** Throws unless the template has what the export needs: a printer, a process and a filament. */
+export function checkBambuTemplate(t: BambuTemplate): BambuTemplate {
+  const s = t?.settings
+  if (!s || typeof s !== 'object') throw new Error('The template has no settings.')
+  if (typeof s.printer_settings_id !== 'string' || typeof s.print_settings_id !== 'string') {
+    throw new Error('The template names no printer or process.')
+  }
+  if (strings(s.filament_settings_id).length === 0) throw new Error('The template has no filament.')
+  if (!Array.isArray(s.printable_area)) throw new Error('The template has no bed size.')
+  return t
+}
+
+/** What a template was made with, for showing to the user. */
+export function describeBambuTemplate(t: BambuTemplate): { printer: string; process: string; filaments: string[] } {
+  return {
+    printer: String(t.settings.printer_settings_id),
+    process: String(t.settings.print_settings_id),
+    filaments: [...new Set(strings(t.settings.filament_settings_id))],
+  }
+}
+
+/** Which of the template's filaments stands in for a filament of this kind (0-based). */
+function templateFilament(ids: string[], kind: FilamentKind): number {
+  const matte = (id: string): boolean => /matte/i.test(id)
+  const i = ids.findIndex((id) => (kind === 'matte' ? matte(id) : !matte(id)))
+  return i < 0 ? 0 : i
 }
 
 export interface BuildOptions {
@@ -186,15 +234,22 @@ export function projectSettings(
   processOverrides: Record<string, string> = {},
 ): Record<string, unknown> {
   const s: Record<string, unknown> = structuredClone(template.settings)
+  const ids = strings(s.filament_settings_id)
+  const count = ids.length // filaments in the template
   const n = filaments.length
-  for (const key of template.filamentKeys) {
+  const from = filaments.map((f) => templateFilament(ids, f.kind))
+  // Per-filament settings: the known ones, plus any filament_* array of a matching length.
+  const keys = new Set(FILAMENT_KEYS)
+  for (const [key, v] of Object.entries(s)) {
+    if (key.startsWith('filament_') && Array.isArray(v) && (v.length === count || v.length === count * 2)) keys.add(key)
+  }
+  for (const key of keys) {
     const src = s[key]
-    if (!Array.isArray(src)) continue
-    const stride = src.length / 2 // the template holds two filaments: Basic, then Matte
+    if (!Array.isArray(src) || src.length === 0 || src.length % count !== 0) continue
+    const stride = src.length / count // 1, or 2 where every filament has a value per nozzle variant
     const out: unknown[] = []
-    filaments.forEach((f, i) => {
-      const from = f.kind === 'matte' ? stride : 0
-      for (let k = 0; k < stride; k++) out.push(key === 'filament_self_index' ? String(i + 1) : src[from + k])
+    filaments.forEach((_, i) => {
+      for (let k = 0; k < stride; k++) out.push(key === 'filament_self_index' ? String(i + 1) : src[from[i]! * stride + k])
     })
     s[key] = out
   }
@@ -204,12 +259,18 @@ export function projectSettings(
   for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) flush.push(a === b ? '0' : '280')
   s.flush_volumes_matrix = flush
   s.flush_volumes_vector = Array.from({ length: n * 2 }, () => '140')
-  // Only settings that really differ from the system preset are declared as changed.
+  // Only settings that really differ from the template are declared as changed, on top of what
+  // the template already declares as changed from its own presets.
   const changed = Object.keys(processOverrides).filter((k) => s[k] !== processOverrides[k])
   for (const k of changed) s[k] = processOverrides[k]
-  // One entry for the process, one per filament, one for the printer.
-  s.different_settings_to_system = [changed.join(';'), ...filaments.map(() => ''), '']
-  s.inherits_group = Array.from({ length: n + 2 }, () => '')
+  // These two lists hold one entry for the process, one per filament, one for the printer.
+  const regroup = (key: string, process: (was: string) => string): void => {
+    const was = strings(s[key])
+    const ok = was.length === count + 2
+    s[key] = [process(ok ? was[0]! : ''), ...from.map((i) => (ok ? was[i + 1]! : '')), ok ? was[count + 1]! : '']
+  }
+  regroup('different_settings_to_system', (was) => [...new Set([...was.split(';').filter(Boolean), ...changed])].join(';'))
+  regroup('inherits_group', (was) => was)
   return s
 }
 

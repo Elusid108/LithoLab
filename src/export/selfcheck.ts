@@ -1,13 +1,16 @@
 /**
- * Checks the Bambu project writer. Pass a path to also write the test project to disk, e.g.
- *   tsx src/export/selfcheck.ts out.3mf
+ * Checks the Bambu project writer against a made-up template. To also write the test project to
+ * disk with real settings, pass an output path and a project saved from Bambu Studio, e.g.
+ *   tsx src/export/selfcheck.ts out.3mf my-template.3mf
  * so it can be opened (or sliced from the command line) in Bambu Studio.
  */
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import JSZip from 'jszip'
-import template from './bambuTemplate.json' with { type: 'json' }
 import {
   buildBambuProject,
+  checkBambuTemplate,
+  describeBambuTemplate,
+  readBambuTemplate,
   flipFaceDown,
   mapLithoLayers,
   parseBinaryStl,
@@ -22,7 +25,45 @@ import {
 } from './threeMf.ts'
 import { positionsToBinaryStl } from '../frame/geom/stl.ts'
 
-const tpl = template as unknown as BambuTemplate
+// A made-up template in the shape Bambu Studio saves: Matte first, so the filament lookup is exercised.
+const tpl: BambuTemplate = {
+  settings: {
+    version: '02.09.02.65',
+    printer_settings_id: 'Test Printer 0.2 nozzle',
+    print_settings_id: 'Test Process',
+    filament_settings_id: ['Test PLA Matte', 'Test PLA Basic'],
+    printable_area: ['0x0', '256x0', '256x256', '0x256'],
+    nozzle_diameter: ['0.2'],
+    curr_bed_type: 'Textured PEI Plate',
+    layer_height: '0.06',
+    initial_layer_print_height: '0.1',
+    wall_loops: '4',
+    top_shell_layers: '7',
+    bottom_shell_layers: '5',
+    bottom_surface_pattern: 'monotonic',
+    sparse_infill_density: '15%',
+    sparse_infill_pattern: 'gyroid',
+    skin_infill_density: '15%',
+    skeleton_infill_density: '15%',
+    enable_prime_tower: '1',
+    prime_tower_rib_wall: '1',
+    prime_tower_width: '35',
+    wipe_tower_x: ['15'],
+    wipe_tower_y: ['220'],
+    filament_colour: ['#111111', '#222222'],
+    filament_map: ['1', '1'],
+    filament_type: ['PLA', 'PLA'],
+    filament_prime_volume: ['45', '30'],
+    filament_self_index: ['1', '1', '2', '2'],
+    nozzle_temperature: ['221', '222', '211', '212'], // two nozzle variants per filament
+    filament_made_up_note: ['matte note', 'basic note'], // not in the known list
+    flush_volumes_matrix: ['0', '280', '280', '0'],
+    flush_volumes_vector: ['140', '140', '140', '140'],
+    different_settings_to_system: ['wall_loops', 'nozzle_temperature', '', ''],
+    inherits_group: ['Process base', 'Matte base', '', 'Printer base'],
+  },
+}
+const about = describeBambuTemplate(checkBambuTemplate(tpl))
 let failed = 0
 function ok(cond: boolean, msg: string): void {
   console.log(`${cond ? 'ok  ' : 'FAIL'} ${msg}`)
@@ -86,26 +127,26 @@ const plates: Plate[] = [
   { name: 'Backer', objects: [{ name: 'Backer', parts: [{ name: 'Backer', positions: box(5, 5, 7, 105, 155, 9), filament: frameSlot }], settings: structural }] },
   { name: 'Frame', objects: [{ name: 'Frame', parts: [{ name: 'Frame', positions: flipped, filament: frameSlot }], settings: structural }] },
 ]
+// the same set the app writes (enable_prime_tower already has this value, so it is not declared)
+const overrides: Record<string, string> = {
+  layer_height: '0.05',
+  initial_layer_print_height: '0.15',
+  wall_loops: '2',
+  top_shell_layers: '999',
+  bottom_shell_layers: '999',
+  bottom_surface_pattern: 'monotonicline',
+  sparse_infill_density: '100%',
+  sparse_infill_pattern: 'zig-zag',
+  skin_infill_density: '100%',
+  skeleton_infill_density: '100%',
+  prime_tower_rib_wall: '0',
+  enable_prime_tower: '1',
+}
 const { blob, oversize, bed } = await buildBambuProject(plates, {
   title: 'check',
   template: tpl,
   filaments,
-  // the same set the app writes (enable_prime_tower is already the preset value, so it is not declared)
-  processOverrides: {
-    layer_height: '0.05',
-    initial_layer_print_height: '0.15',
-    wall_loops: '2',
-    top_shell_layers: '999',
-    bottom_shell_layers: '999',
-    bottom_surface_pattern: 'monotonicline',
-    sparse_infill_density: '100%',
-    sparse_infill_pattern: 'zig-zag',
-    skin_infill_density: '100%',
-    skeleton_infill_density: '100%',
-    prime_tower_rib_wall: '0',
-    enable_prime_tower: '1',
-  },
-  bedType: 'High Temp Plate',
+  processOverrides: overrides,
 })
 ok(bed.width === 256 && bed.depth === 256, 'bed size read from the printer preset')
 ok(oversize.length === 0, 'nothing oversize')
@@ -147,17 +188,37 @@ ok([...cfg.matchAll(/key="object_id" value="(\d+)"/g)].every((x) => ids.has(x[1]
 const n = filaments.length
 const arr = (k: string): unknown[] => ps[k] as unknown[]
 ok(arr('filament_colour').join() === '#0086D6,#EC008C,#D3B7A7,#FFFFFF,#2B2629', 'filament colours')
-ok(arr('filament_settings_id').join('|') === 'Bambu PLA Basic @BBL X1C 0.2 nozzle|Bambu PLA Basic @BBL X1C 0.2 nozzle|Bambu PLA Matte @BBL X1C 0.2 nozzle|Bambu PLA Basic @BBL X1C 0.2 nozzle|Bambu PLA Basic @BBL X1C 0.2 nozzle', 'filament presets')
-ok(tpl.filamentKeys.every((k) => arr(k).length === ((tpl.settings[k] as unknown[]).length / 2) * n), 'every per-filament setting has the right length')
+ok(arr('filament_settings_id').join('|') === 'Test PLA Basic|Test PLA Basic|Test PLA Matte|Test PLA Basic|Test PLA Basic', 'each filament takes the matching preset from the template')
+ok(arr('nozzle_temperature').join() === '211,212,211,212,221,222,211,212,211,212', 'settings with a value per nozzle variant follow their filament')
+ok(arr('filament_made_up_note').join() === 'basic note,basic note,matte note,basic note,basic note', 'filament settings outside the known list follow too')
+ok(arr('filament_type').length === n && arr('filament_prime_volume').join() === '30,30,45,30,30', 'every per-filament setting has the right length')
 ok(arr('filament_self_index').join() === '1,1,2,2,3,3,4,4,5,5', 'filament indices')
 ok(arr('flush_volumes_matrix').length === n * n && arr('flush_volumes_vector').length === n * 2, 'flush volume sizes')
-ok(arr('different_settings_to_system').length === n + 2 && arr('different_settings_to_system')[0] === 'layer_height;initial_layer_print_height;wall_loops;top_shell_layers;bottom_shell_layers;bottom_surface_pattern;sparse_infill_density;sparse_infill_pattern;skin_infill_density;skeleton_infill_density;prime_tower_rib_wall', 'changed process settings are declared; unchanged ones are not')
+ok(arr('different_settings_to_system').join('|') === 'wall_loops;layer_height;initial_layer_print_height;top_shell_layers;bottom_shell_layers;bottom_surface_pattern;sparse_infill_density;sparse_infill_pattern;skin_infill_density;skeleton_infill_density;prime_tower_rib_wall|||nozzle_temperature|||', "changed settings are added to the template's own; unchanged ones are not")
+ok(arr('inherits_group').join('|') === 'Process base|||Matte base|||Printer base', 'preset parents follow their filament')
 ok(ps.initial_layer_print_height === '0.15' && ps.layer_height === '0.05' && ps.wall_loops === '2', 'project process settings applied')
-ok(ps.printer_settings_id === 'Bambu Lab X1 Carbon 0.2 nozzle' && ps.print_settings_id === '0.06mm High Quality @BBL X1C 0.2 nozzle', '0.2 mm nozzle printer and process')
-ok(ps.curr_bed_type === 'High Temp Plate', 'bed type set')
-const untouched = projectSettings(tpl, [{ color: '#00AE42', kind: 'basic' }, { color: '#00AE42', kind: 'matte' }])
-ok(tpl.filamentKeys.every((k) => JSON.stringify(untouched[k]) === JSON.stringify(tpl.settings[k]) || k === 'filament_self_index'), 'Basic + Matte reproduces the template')
-
+ok(ps.printer_settings_id === 'Test Printer 0.2 nozzle' && ps.print_settings_id === 'Test Process' && ps.curr_bed_type === 'Textured PEI Plate', "the template's printer, process and plate type are kept")
+ok(about.printer === 'Test Printer 0.2 nozzle' && about.process === 'Test Process' && about.filaments.join() === 'Test PLA Matte,Test PLA Basic', 'template summary')
+const same = projectSettings(tpl, [{ color: '#111111', kind: 'matte' }, { color: '#222222', kind: 'basic' }])
+ok(Object.keys(tpl.settings).every((k) => JSON.stringify(same[k]) === JSON.stringify(tpl.settings[k])), 'Matte + Basic reproduces the template')
+const single = projectSettings({ settings: { ...tpl.settings, filament_settings_id: ['Only PLA'], nozzle_temperature: ['200', '201'], filament_type: ['PLA'], different_settings_to_system: ['', '', ''], inherits_group: ['', '', ''] } }, [{ color: '#111111', kind: 'matte' }, { color: '#222222', kind: 'basic' }])
+ok((single.filament_settings_id as string[]).join() === 'Only PLA,Only PLA' && (single.nozzle_temperature as string[]).join() === '200,201,200,201', 'a one-filament template is used for every filament')
+let refused = ''
+try {
+  checkBambuTemplate({ settings: { printer_settings_id: 'x' } })
+} catch (e) {
+  refused = (e as Error).message
+}
+ok(refused !== '', 'a file without process and filaments is refused')
+const roundTrip = await readBambuTemplate(bytes)
+ok(roundTrip.settings.print_settings_id === 'Test Process', 'a saved project can be read back as a template')
+let notZip = ''
+try {
+  await readBambuTemplate(new Uint8Array([1, 2, 3]))
+} catch (e) {
+  notZip = (e as Error).message
+}
+ok(notZip === 'This is not a .3mf file.', 'a file that is not a .3mf is refused with a clear message')
 const big = await buildBambuProject(
   [{ name: 'p', objects: [{ name: 'Huge', parts: [{ name: 'h', positions: box(0, 0, 0, 300, 10, 1), filament: 1 }] }] }],
   { title: 't', template: tpl, filaments: [{ color: '#FFFFFF', kind: 'basic' }] },
@@ -184,10 +245,12 @@ ok(wide.cx === 128 && wide.cy === 128 && wide.tower === undefined, 'no room eith
 const flat = placeOnPlate(bb(200, 70), bed256, ribbed)
 ok(flat.cy === 128 && flat.tower?.y === 177 && flat.tower.x === 93, 'a wide, short lithophane gets a square tower behind it')
 
-const outPath = process.argv[2]
-if (outPath) {
-  writeFileSync(outPath, new Uint8Array(bytes))
-  console.log(`wrote ${outPath}`)
+const [outPath, templatePath] = process.argv.slice(2)
+if (outPath && templatePath) {
+  const real = await readBambuTemplate(new Uint8Array(readFileSync(templatePath)))
+  const out = await buildBambuProject(plates, { title: 'check', template: real, filaments, processOverrides: overrides })
+  writeFileSync(outPath, new Uint8Array(await out.blob.arrayBuffer()))
+  console.log(`wrote ${outPath} from ${templatePath}`)
 }
 if (failed) {
   console.log(`${failed} check(s) failed`)

@@ -46,13 +46,23 @@ The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-laye
 ## Versioning and changelog
 Every change that ships must bump `version` in `package.json` (shown in the app header) and add a `## vX.Y.Z changes` section below, newest first. Use a patch bump for fixes, a minor bump for new features, and a major bump for breaking changes. `npm version <x.y.z> --no-git-tag-version` updates `package.json` and `package-lock.json` together.
 
+## v3.4.0 changes
+* **Download for Bambu Studio now uses your own template.** LithoLab no longer ships a copy of Bambu Studio's printer, process and filament presets. Instead you choose a template once, in **Settings > Bambu Studio template**:
+  1. In Bambu Studio, start a new project and choose the printer, process and filament you print lithophanes with. Add a second filament if you use both PLA Basic and PLA Matte.
+  2. Save it with File > Save Project As.
+  3. In LithoLab, open Settings, click *Choose .3mf* and pick that file.
+* The template is kept in your browser. The export keeps its printer, process, plate type and filament presets, including your own custom presets, and sets the filament colours, the layer heights and the solid lithophane settings on top.
+* Palette colours named *Matte* use the template's Matte filament when it has one; every other colour uses its first non-Matte filament.
+* The backer and frame use ordinary settings for the template's nozzle: 0.10 mm layers on a 0.2 mm nozzle, 0.20 mm otherwise.
+* Clicking the button with no template chosen opens Settings.
+
 ## v3.3.0 changes
 * **Download for Bambu Studio:** a second download button next to *Download all files*. It gives the same ZIP, except the `stl/` folder is replaced by one Bambu Studio project, `<name>.3mf`, that opens ready to slice:
   * **Plate 1, Lithophane:** one object with a part per layer STL. Every colour slot has its own filament, set to the palette colour and to Bambu PLA Basic or PLA Matte from the palette name. The base plate, border and texture print in white.
   * **Lithophane print settings:** X1 Carbon with the 0.2 mm nozzle, based on *0.06mm High Quality @BBL X1C 0.2 nozzle*. Layer height is the colour layer thickness, first layer height is the plate thickness, and the print is solid: 2 walls, 999 top and bottom shell layers, 100% zig-zag infill, monotonic line bottom surface, prime tower without rib walls.
   * **Plate 2, Backer** and **Plate 3, Frame:** on their own plates, in a separate dark filament slot, with ordinary 0.10 mm settings (4 walls, 15% grid infill). The frame is turned face down so it slices without rotating it.
   * The prime tower is sized from the layer height and the number of filaments (a long strip at 0.05 mm layers) and placed on the plate beside the lithophane, which slides left when the tower needs the room.
-  * The project settings come from Bambu Studio 2.9 system presets (`src/export/bambuTemplate.json`). `npm run check:geom` now also checks the project writer, and `npx tsx src/export/selfcheck.ts out.3mf` writes a small test project.
+  * `npm run check:geom` now also checks the project writer.
 * *Download all files* is unchanged.
 
 ## v3.2.0 changes

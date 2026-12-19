@@ -9,6 +9,7 @@ import {
   type LayerFile,
   type Plate,
 } from '../export/threeMf.ts'
+import { initBambuTemplateUi, loadBambuTemplate } from '../export/templateStore.ts'
 import { initResetMenu } from '../resetMenu.ts'
 import {
   DEFAULT_STACK,
@@ -406,9 +407,9 @@ async function downloadAll(): Promise<void> {
 const FRAME_FILAMENT = { color: '#2B2629', kind: 'basic' as const }
 
 /**
- * Project-wide print settings for the lithophane, on top of Bambu Studio's
- * "0.06mm High Quality @BBL X1C 0.2 nozzle": solid, two walls, every layer a shell layer, and a
- * plain prime tower. Layer height and first layer height are added from the lithophane settings.
+ * Project-wide print settings for the lithophane, on top of the template's process: solid, two
+ * walls, every layer a shell layer, and a plain prime tower. Layer height and first layer height
+ * are added from the lithophane settings.
  */
 const LITHO_PROCESS: Record<string, string> = {
   wall_loops: '2',
@@ -422,17 +423,21 @@ const LITHO_PROCESS: Record<string, string> = {
   prime_tower_rib_wall: '0',
 }
 
-/** The backer and frame are ordinary parts: back to "0.10mm Standard @BBL X1C 0.2 nozzle" values. */
-const STRUCTURAL_PART: Record<string, string> = {
-  layer_height: '0.1',
-  wall_loops: '4',
-  top_shell_layers: '7',
-  bottom_shell_layers: '5',
-  bottom_surface_pattern: 'monotonic',
-  sparse_infill_density: '15%',
-  sparse_infill_pattern: 'grid',
-  skin_infill_density: '15%',
-  skeleton_infill_density: '15%',
+/** The backer and frame are ordinary parts: usual settings for the template's nozzle size. */
+function structuralPart(template: BambuTemplate): Record<string, string> {
+  const d = template.settings.nozzle_diameter
+  const fine = (Number(Array.isArray(d) ? d[0] : d) || 0.4) <= 0.25
+  return {
+    layer_height: fine ? '0.1' : '0.2',
+    wall_loops: fine ? '4' : '2',
+    top_shell_layers: fine ? '7' : '5',
+    bottom_shell_layers: fine ? '5' : '3',
+    bottom_surface_pattern: 'monotonic',
+    sparse_infill_density: '15%',
+    sparse_infill_pattern: 'grid',
+    skin_infill_density: '15%',
+    skeleton_infill_density: '15%',
+  }
 }
 
 /**
@@ -442,6 +447,12 @@ const STRUCTURAL_PART: Record<string, string> = {
  */
 async function downloadBambuZip(): Promise<void> {
   const btn = $<HTMLButtonElement>('btnBambu')
+  const template = loadBambuTemplate()
+  if (!template) {
+    setStatus('Choose a Bambu Studio template in Settings first: a project saved from your Bambu Studio.')
+    ;(window as unknown as { openSettings?: () => void }).openSettings?.()
+    return
+  }
   btn.disabled = true
   try {
     let zip: JSZip
@@ -487,7 +498,7 @@ async function downloadBambuZip(): Promise<void> {
     const slot = filaments.length
     const structural = (name: string, positions: Float32Array): Plate => ({
       name,
-      objects: [{ name, parts: [{ name, positions, filament: slot }], settings: STRUCTURAL_PART }],
+      objects: [{ name, parts: [{ name, positions, filament: slot }], settings: structuralPart(template) }],
     })
     if (backer) plates.push(structural('Backer', backer))
     // The frame prints face down, so the rabbet opens upward and needs no support.
@@ -497,7 +508,6 @@ async function downloadBambuZip(): Promise<void> {
       return
     }
 
-    const template = (await import('../export/bambuTemplate.json')).default as unknown as BambuTemplate
     const project = await buildBambuProject(plates, {
       title: base,
       template,
@@ -506,7 +516,6 @@ async function downloadBambuZip(): Promise<void> {
         litho && layers.length
           ? { ...LITHO_PROCESS, layer_height: mm(litho.layerHeight), initial_layer_print_height: mm(litho.plateThickness) }
           : {},
-      bedType: 'High Temp Plate',
     })
 
     const projectName = `${base}.3mf`
@@ -939,6 +948,7 @@ export function startApp(): void {
   })
   $('btnDownloadAll').addEventListener('click', () => void downloadAll())
   $('btnBambu').addEventListener('click', () => void downloadBambuZip())
+  initBambuTemplateUi()
 
   lithoBridge.onChange = () => {
     if (!readingLitho) scheduleBuild(600)
