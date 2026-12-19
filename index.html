@@ -271,11 +271,12 @@
         </div>
         <div id="viewLaser" class="stage-view view-laser">
           <div id="laserPreview" class="laser-preview"></div>
-          <div class="laser-legend">
+          <div class="laser-legend" id="laserLegend">
             <span><i class="lg cut"></i>CUT layer (red): cut through</span>
             <span id="laserLegendScore"><i class="lg score"></i>SCORE layer (blue): light engrave</span>
             <span id="laserSize"></span>
           </div>
+          <div class="laser-legend" id="routerLegend" hidden></div>
         </div>
       </main>
 
@@ -574,6 +575,19 @@
             </div>
             <dl class="readout" id="frameReadout"></dl>
             <button type="button" class="dl" data-dl="frame-stl">Download frame STL</button>
+            <div class="grp">
+              <h3>Rout or mill it instead</h3>
+              <div class="row2">
+                <label class="f"><span>Cutter diameter (mm)</span><input type="number" data-k="router.bit" step="0.025" min="0.5" /></label>
+                <label class="sw" style="align-self: end; padding-bottom: 8px"><input type="checkbox" data-k="router.relief" /><span>Corner relief</span></label>
+              </div>
+              <p class="hint">A DXF with one layer per operation and its depth, drawn from the back of the frame, plus a setup sheet. Works in VCarve, Carbide Create, Easel, Fusion and similar.</p>
+              <div class="dl-row" style="grid-template-columns: 1fr auto auto">
+                <button type="button" class="dl" data-dl="router-dxf">Download router DXF</button>
+                <button type="button" class="dl ghost" data-dl="router-svg">SVG</button>
+                <button type="button" class="dl ghost" data-dl="router-txt">Setup</button>
+              </div>
+            </div>
           </section>
 
           <section class="panel" data-panel="glass">

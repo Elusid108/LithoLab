@@ -28,6 +28,7 @@ import { lithoBridge } from '../litho/bridge.ts'
 import { exportDownload, getLithoArtwork, getLithoOutline, lithoPreviewsReady } from '../litho/main.ts'
 import { downloadBlob, safeFileName } from '../litho/util/fileName.ts'
 import { drawingToDxf, drawingToSvg, type LaserDrawing } from '../panel/laserFile.ts'
+import { DEFAULT_ROUTER, buildRouterJob, routerSetupSheet, routerToDxf, routerToSvg, type RouterJob, type RouterSettings } from '../panel/routerFile.ts'
 import { DEFAULT_SCORE, type ScoreResult, type ScoreSettings } from '../panel/scoreGrid.ts'
 import { buildAssemblyAsync, buildScoreAsync } from './geomClient.ts'
 import type { AssemblyResult } from './geomJob.ts'
@@ -49,6 +50,7 @@ interface Lightbox {
   frame: FrameSettings
   stack: StackSettings
   score: ScoreSettings
+  router: RouterSettings
 }
 
 type StageView = 'editor' | 'laser' | ViewMode
@@ -79,6 +81,7 @@ function defaults(): Lightbox {
     },
     stack: structuredClone(DEFAULT_STACK),
     score: { ...DEFAULT_SCORE },
+    router: { ...DEFAULT_ROUTER },
   }
 }
 
@@ -272,6 +275,15 @@ function glassDrawing(): LaserDrawing | null {
   return { cut: [kerfLoop(g)], title: `${lithoName} front glass` }
 }
 
+function routerJob(): RouterJob | null {
+  if (!last) return null
+  try {
+    return buildRouterJob(last.assembly, lb.router, `${lithoName} frame`)
+  } catch {
+    return null
+  }
+}
+
 function textBlob(text: string, type: string): Blob {
   return new Blob([text], { type })
 }
@@ -301,6 +313,7 @@ function assemblyNotes(): string {
   }
   if (a.backer) lines.push(`${n++}. Backer / light blocker, ${fmt(s.backer.thickness)} mm, press fit  -> stl/backer.stl (print in opaque filament)`)
   lines.push('', `Frame: stl/frame.stl, moulding ${fmt(a.params.mouldingWidth)} x ${fmt(a.params.mouldingHeight)} mm, rabbet ${fmt(a.params.rabbetDepth, 2)} mm deep.`)
+  lines.push('', 'To rout or mill the frame instead of printing it, use cnc/frame-router.dxf and cnc/frame-router.txt.')
   lines.push('', 'Laser file layers:', '  CUT (red)    cut through', '  SCORE (blue) light engrave / score, do not cut through')
   if (a.panel && lastScore) lines.push(`  Scoring: ${lb.score.pattern}, ${fmt(lb.score.spacing, 2)} mm spacing, ${fmt(lb.score.margin)} mm margin.`)
   lines.push('', `Tolerances per side (${s.fit} fit): printed ${t.printedGap} mm, acrylic ${t.acrylicGap} mm, backer ${t.backerGap} mm.`)
@@ -326,6 +339,12 @@ async function extraFiles(): Promise<Record<string, Blob>> {
     out['laser/front-glass.dxf'] = textBlob(drawingToDxf(gd), 'application/dxf')
     out['laser/front-glass.svg'] = textBlob(drawingToSvg(gd), 'image/svg+xml')
   }
+  const rj = routerJob()
+  if (rj) {
+    out['cnc/frame-router.dxf'] = textBlob(routerToDxf(rj), 'application/dxf')
+    out['cnc/frame-router.svg'] = textBlob(routerToSvg(rj), 'image/svg+xml')
+    out['cnc/frame-router.txt'] = textBlob(routerSetupSheet(rj, lb.frame.profile === 'flat'), 'text/plain')
+  }
   out['assembly.txt'] = textBlob(assemblyNotes(), 'text/plain')
   return out
 }
@@ -335,6 +354,9 @@ async function downloadOne(kind: string): Promise<void> {
   const base = safeFileName(lithoName)
   const pick: Record<string, [string, string]> = {
     'frame-stl': ['stl/frame.stl', `${base}-frame.stl`],
+    'router-dxf': ['cnc/frame-router.dxf', `${base}-frame-router.dxf`],
+    'router-svg': ['cnc/frame-router.svg', `${base}-frame-router.svg`],
+    'router-txt': ['cnc/frame-router.txt', `${base}-frame-router.txt`],
     'backer-stl': ['stl/backer.stl', `${base}-backer.stl`],
     'panel-dxf': ['laser/light-panel.dxf', `${base}-light-panel.dxf`],
     'panel-svg': ['laser/light-panel.svg', `${base}-light-panel.svg`],
@@ -436,6 +458,21 @@ function syncViewer(): void {
 
 function syncLaser(): void {
   if (view !== 'laser') return
+  $('laserLegend').hidden = layer === 'frame'
+  $('routerLegend').hidden = layer !== 'frame'
+  if (layer === 'frame') {
+    const job = routerJob()
+    const box = $('laserPreview')
+    if (!job) {
+      box.innerHTML = '<p class="stage-empty">Building the frame…</p>'
+      return
+    }
+    box.innerHTML = routerToSvg(job, { preview: true })
+    $('routerLegend').innerHTML =
+      job.ops.map((op) => `<span><i class="lg" style="border-color:${op.stroke}"></i>${op.label}${op.through ? '' : `, ${fmt(op.depth, 2)} mm deep`}</span>`).join('') +
+      `<span><b>Seen from the back.</b> Stock ${fmt(job.stock.width)} × ${fmt(job.stock.height)} × ${fmt(job.stock.thickness)} mm</span>`
+    return
+  }
   const d = layer === 'glass' ? glassDrawing() : panelDrawing()
   const host = $('laserPreview')
   if (!d) {
@@ -513,6 +550,7 @@ function viewsFor(id: LayerId): [StageView, string][] {
   ]
   if (id === 'litho') return [['editor', 'Editor'], ...base]
   if (id === 'panel' || id === 'glass') return [['laser', 'Laser file'], ...base]
+  if (id === 'frame') return [...base, ['laser', 'Router file']]
   return base
 }
 
@@ -651,6 +689,7 @@ function selectLayer(id: LayerId): void {
   const allowed = viewsFor(id).map(([v]) => v)
   if (id === 'litho') view = 'editor'
   else if (id === 'panel') view = 'laser'
+  else if (id === 'frame' && view === 'laser') view = 'assembled'
   else if (!allowed.includes(view)) view = 'assembled'
   showResult()
   if (view === 'solo') viewer?.refit()
@@ -695,6 +734,11 @@ function onFieldChange(el: HTMLInputElement | HTMLSelectElement): void {
   renderNav()
   $('propsSub').textContent = layerSub(layer)
   renderSketch()
+  if (path.startsWith('router.')) {
+    syncLaser()
+    saveLocal()
+    return
+  }
   scheduleBuild(path.startsWith('score.') ? 150 : 350)
 }
 
