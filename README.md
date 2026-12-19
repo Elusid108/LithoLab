@@ -43,6 +43,18 @@ Pushes to `main` automatically deploy to GitHub Pages. The site is served at `/L
 ## Palette tips
 The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-layer filament definitions. Only Cyan, Magenta, Yellow, and White are active by default; the others (Matte Sakura Pink, Black, Matte Dark Brown, Matte Latte Brown, Beige) are ready to turn on in **Manage Palette**. Uncalibrated catalog stubs (name-only entries without layer data) are filtered out on load, import, and export. Set **Max colors** to match your AMS slot count, or `0` to use all active filaments at once.
 
+## Versioning and changelog
+Every change that ships must bump `version` in `package.json` (shown in the app header) and add a `## vX.Y.Z changes` section below, newest first. Use a patch bump for fixes, a minor bump for new features, and a major bump for breaking changes. `npm version <x.y.z> --no-git-tag-version` updates `package.json` and `package-lock.json` together.
+
+## v3.2.0 changes
+* **Dark mode:** Settings has a new **Appearance** option (Follow browser, Light, Dark). The whole app, including the 3D viewer, follows it.
+* **Readable prompt boxes and buttons:** text areas are no longer black on a light theme, and Cancel/Regenerate buttons are clearly visible.
+* **Hover and focus feedback** on tabs, buttons, layer rows and fields across the app.
+* **Fullscreen previews:** corner expand buttons on the combined colour and texture previews.
+* **Alignment fixes** in the lithophane settings rows and helper text.
+* **Right-click any number or select field to reset it to its default.**
+* **Quieter launcher:** `launch.bat` starts the dev server without a console window, and the server stops itself when the browser tab is closed.
+
 ## v3.1.0 changes
 * **Rout or mill the frame:** the download now includes `cnc/frame-router.dxf` (and `.svg`) with one layer per operation, named with its order and depth (LED channel pocket, stack pocket, picture opening, outside cut), drawn from the back of the frame, plus `cnc/frame-router.txt` with stock size and setup. Cutter diameter and dog-bone corner relief are set in the Frame panel, which also has a **Router file** preview tab.
 
