@@ -1,13 +1,13 @@
 {
   "name": "lithoframe",
   "private": true,
-  "version": "3.2.0",
+  "version": "3.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "check:geom": "tsx src/frame/geom/selfcheck.ts && tsx src/panel/selfcheck.ts"
+    "check:geom": "tsx src/frame/geom/selfcheck.ts && tsx src/panel/selfcheck.ts && tsx src/export/selfcheck.ts"
   },
   "devDependencies": {
     "@types/earcut": "^3.0.0",

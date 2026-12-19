@@ -1,4 +1,5 @@
 import JSZip from 'jszip'
+import { build3mf, mapLithoLayers, parseBinaryStl, type Plate } from '../export/threeMf.ts'
 import { initResetMenu } from '../resetMenu.ts'
 import {
   DEFAULT_STACK,
@@ -26,7 +27,7 @@ import {
 import { LAYER_ORDER, StackViewer, type LayerId, type ViewMode } from '../frame/preview/viewer.ts'
 import { renderProfileSketch } from '../frame/ui/profileSketch.ts'
 import { lithoBridge } from '../litho/bridge.ts'
-import { exportDownload, getLithoArtwork, getLithoOutline, lithoPreviewsReady } from '../litho/main.ts'
+import { buildExportZip, exportDownload, getLithoArtwork, getLithoOutline, lithoPreviewsReady } from '../litho/main.ts'
 import { downloadBlob, safeFileName } from '../litho/util/fileName.ts'
 import { drawingToDxf, drawingToSvg, type LaserDrawing } from '../panel/laserFile.ts'
 import { DEFAULT_ROUTER, buildRouterJob, routerSetupSheet, routerToDxf, routerToSvg, type RouterJob, type RouterSettings } from '../panel/routerFile.ts'
@@ -387,6 +388,61 @@ async function downloadAll(): Promise<void> {
     const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
     downloadBlob(blob, `${safeFileName(lithoName)}-frame-and-laser.zip`)
     setStatus('Downloaded frame and laser files. Generate previews to include the lithophane STLs.')
+  } finally {
+    btn.disabled = false
+  }
+}
+
+/** Bambu Studio bed (X1/P1/A1 series): plates are laid out from this size. */
+const BED = { width: 256, depth: 256 }
+
+async function export3mf(): Promise<void> {
+  const btn = $<HTMLButtonElement>('btn3mf')
+  btn.disabled = true
+  try {
+    const files = await extraFiles()
+    const plates: Plate[] = []
+    let legend = ''
+    let layerHeight: number | undefined
+    let base = safeFileName(lithoName)
+
+    if (lithoPreviewsReady()) {
+      const built = await buildExportZip(false)
+      if (!built) return
+      base = built.base
+      layerHeight = built.layerHeight
+      setStatus('Packing 3MF…', true)
+      const zip = await JSZip.loadAsync(built.zip)
+      const layers: { name: string; positions: Float32Array }[] = []
+      for (const [path, entry] of Object.entries(zip.files)) {
+        if (entry.dir || !/^stl\/layer-.*\.stl$/.test(path)) continue
+        layers.push({ name: path.slice(4, -4), positions: parseBinaryStl(await entry.async('arraybuffer')) })
+      }
+      const mapped = mapLithoLayers(layers)
+      legend = mapped.legend.map((l) => `Filament ${l.slot}: ${l.color}`).join(', ')
+      plates.push({ name: 'Lithophane', objects: [{ name: base, parts: mapped.parts, layerHeight }] })
+    }
+    const single = async (key: string, name: string): Promise<Plate | null> => {
+      const blob = files[key]
+      if (!blob) return null
+      const positions = parseBinaryStl(await blob.arrayBuffer())
+      return { name, objects: [{ name, parts: [{ name: name.toLowerCase(), positions, extruder: 1 }] }] }
+    }
+    for (const p of [await single('stl/backer.stl', 'Backer'), await single('stl/frame.stl', 'Frame')]) if (p) plates.push(p)
+    if (plates.length === 0) {
+      setStatus('Nothing to export yet. Check the notes for each layer.')
+      return
+    }
+    const { blob, oversize } = await build3mf(plates, { bed: BED, title: base, appVersion: __APP_VERSION__ })
+    downloadBlob(blob, `${base}.3mf`)
+    const bits = [`Exported ${plates.length} plate${plates.length === 1 ? '' : 's'} to ${base}.3mf.`]
+    if (!lithoPreviewsReady()) bits.push('Generate previews first to include the lithophane.')
+    if (legend) bits.push(`${legend}.`)
+    if (oversize.length) bits.push(`Larger than the ${BED.width} mm bed: ${oversize.join(', ')}.`)
+    setStatus(bits.join(' '))
+  } catch (e) {
+    console.error(e)
+    setStatus(`3MF export failed: ${e instanceof Error ? e.message : String(e)}`)
   } finally {
     btn.disabled = false
   }
@@ -795,6 +851,7 @@ export function startApp(): void {
     if (t) void downloadOne(t.dataset.dl!)
   })
   $('btnDownloadAll').addEventListener('click', () => void downloadAll())
+  $('btn3mf').addEventListener('click', () => void export3mf())
 
   lithoBridge.onChange = () => {
     if (!readingLitho) scheduleBuild(600)

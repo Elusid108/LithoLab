@@ -46,6 +46,9 @@ The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-laye
 ## Versioning and changelog
 Every change that ships must bump `version` in `package.json` (shown in the app header) and add a `## vX.Y.Z changes` section below, newest first. Use a patch bump for fixes, a minor bump for new features, and a major bump for breaking changes. `npm version <x.y.z> --no-git-tag-version` updates `package.json` and `package-lock.json` together.
 
+## v3.3.0 changes
+* **Export 3MF for Bambu Studio:** new **Export 3MF** button next to *Download all files*. It writes one `.3mf` with the lithophane layers combined on plate 1 (one object, one part per colour layer, each assigned its own filament slot, printing at the colour layer height), the backer on plate 2 and the frame on plate 3. Plates are laid out for a 256 x 256 mm bed (X1, P1, A1 series). The status line lists which filament slot holds which colour; the base plate, border and texture use the white slot. *Download all files* is unchanged.
+
 ## v3.2.0 changes
 * **Dark mode:** Settings has a new **Appearance** option (Follow browser, Light, Dark). The whole app, including the 3D viewer, follows it.
 * **Readable prompt boxes and buttons:** text areas are no longer black on a light theme, and Cancel/Regenerate buttons are clearly visible.

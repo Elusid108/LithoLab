@@ -480,3 +480,18 @@ button.primary:hover:not(:disabled), .palette-action-btn.primary:hover:not(:disa
 }
 .reset-menu button:hover:not(:disabled), .reset-menu button:focus-visible { background: var(--hover); color: var(--accent); }
 .reset-menu button:disabled { color: var(--ink-3); cursor: default; }
+
+.bottom-actions { display: flex; gap: 8px; align-items: center; }
+button.secondary {
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  padding: 9px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+button.secondary:hover:not(:disabled) { background: var(--hover); }
+button.secondary:active:not(:disabled) { background: var(--press); }
+button.secondary:disabled { opacity: 0.5; }

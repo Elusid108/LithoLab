@@ -1846,7 +1846,7 @@ export function lithoPreviewsReady(): boolean {
   return state.pixelData != null
 }
 
-export { exportDownload, generateLayers }
+export { exportDownload, generateLayers, buildExportZip }
 
 async function generateLayers(opts?: { saveToLibrary?: boolean }): Promise<void> {
   if (!state.photo.loaded) {
@@ -3217,32 +3217,44 @@ async function saveCurrentToLibrary(): Promise<void> {
 }
 
 async function exportDownload(): Promise<void> {
+  const built = await buildExportZip(true)
+  if (built) downloadBlob(built.zip, `${built.base}.zip`)
+}
+
+/**
+ * Builds the lithophane STL zip. With `full` false only the STL layers are needed (3MF export),
+ * so the project pack, originals and frame/laser files are skipped. Shows the progress dialog.
+ */
+async function buildExportZip(full: boolean): Promise<{ zip: Blob; base: string; layerHeight: number } | null> {
   if (!state.pixelData) {
     void window.alert('Generate previews first.')
-    return
+    return null
   }
+  let result: { zip: Blob; base: string; layerHeight: number } | null = null
   ui.show()
   ui.update(5, 'Preparing…', '')
   try {
     const gen = buildGenInstructionFromState()
     gen.destImageWidth = state.pixelData.widthMm
     gen.destImageHeight = state.pixelData.heightMm
-    ui.update(12, 'Packing project…', '')
     const base = safeFileName(lithophaneName())
     const extraFiles: Record<string, Blob> = {}
-    extraFiles[`${base}.litholab`] = await packCurrentProject()
-    if (state.photo.loaded && state.photo.img) {
+    if (full) ui.update(12, 'Packing project…', '')
+    if (full) extraFiles[`${base}.litholab`] = await packCurrentProject()
+    if (full && state.photo.loaded && state.photo.img) {
       const photoBlob = await blobFromLayerImg(state.photo.img)
       extraFiles[`originals/original-photo.${extForImageBlob(photoBlob)}`] = photoBlob
     }
-    if (state.mask.loaded && state.mask.img) {
+    if (full && state.mask.loaded && state.mask.img) {
       const maskBlob = await blobFromLayerImg(state.mask.img)
       extraFiles[`originals/original-mask.${extForImageBlob(maskBlob)}`] = maskBlob
     }
-    extraFiles['originals/original-masked.png'] = await canvasToPngBlob(
-      state.pixelData.rectifiedComposite,
-    )
-    if (lithoBridge.extraExportFiles) {
+    if (full) {
+      extraFiles['originals/original-masked.png'] = await canvasToPngBlob(
+        state.pixelData.rectifiedComposite,
+      )
+    }
+    if (full && lithoBridge.extraExportFiles) {
       ui.update(20, 'Building frame and laser files…', '')
       Object.assign(extraFiles, await lithoBridge.extraExportFiles())
     }
@@ -3281,7 +3293,7 @@ async function exportDownload(): Promise<void> {
         : null,
       onProgress: mapExportStlProgress,
     })
-    downloadBlob(zipBlob, `${base}.zip`)
+    result = { zip: zipBlob, base, layerHeight: gen.colorPixelLayerThickness }
     ui.update(100, 'Done', '')
   } catch (e) {
     console.error(e)
@@ -3289,6 +3301,7 @@ async function exportDownload(): Promise<void> {
   } finally {
     ui.hide()
   }
+  return result
 }
 
 function attachCanvasInteraction(): void {
