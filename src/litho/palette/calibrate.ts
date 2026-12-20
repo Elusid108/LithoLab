@@ -15,6 +15,8 @@ import {
   type PaletteEntry,
   type PaletteLayerHSL,
 } from './paletteManager'
+import { resolveFilament } from '../../export/filamentCatalog'
+import { mountFilamentPicker, type FilamentPicker } from './filamentPicker'
 
 const BOX_SIZE_KEY = 'litholab.calibrate.boxSize'
 const WHITE_HEX = '#FFFFFF'
@@ -44,6 +46,7 @@ let working: Working = { key: null, name: '', hex: '#', count: 5, samples: {} }
 let target: number | null = null
 let boxSize = 64
 let bound = false
+let filament: FilamentPicker | null = null
 
 const el = <T extends HTMLElement = HTMLElement>(id: string): T => document.getElementById(id) as T
 
@@ -132,6 +135,7 @@ function renderSide(): void {
   hex.value = working.hex
   hex.disabled = working.key !== null
   el<HTMLInputElement>('calLayers').value = String(working.count)
+  filament?.set(working.key ? resolveFilament(palette[working.key], working.key) : null)
   renderRows()
 }
 
@@ -221,6 +225,9 @@ function save(): void {
   }
   entry.layers = layers
   if (name && normalizeHex(key) !== WHITE_HEX) entry.name = name
+  const ref = filament?.get(key, entry.name ?? name) ?? null
+  if (ref) entry.filament = ref
+  else delete entry.filament
   palette[key] = entry
   hooks.setPalette(palette)
   savePalette(palette)
@@ -442,6 +449,14 @@ function bind(): void {
   el<HTMLSelectElement>('calColor').addEventListener('change', (e) => {
     const v = (e.target as HTMLSelectElement).value
     load(v === NEW ? null : v)
+  })
+  // Choosing a catalog colour for a new entry offers its name and official hex as a start.
+  filament = mountFilamentPicker(el('calFilament'), (ref) => {
+    if (working.key !== null) return
+    const name = el<HTMLInputElement>('calName')
+    const hex = el<HTMLInputElement>('calHex')
+    if (!name.value.trim()) name.value = working.name = `${ref.color} [${ref.line}]`
+    if (!/^#[0-9A-Fa-f]{6}$/.test(hex.value.trim())) hex.value = working.hex = ref.hex
   })
   el<HTMLInputElement>('calName').addEventListener('input', (e) => (working.name = (e.target as HTMLInputElement).value))
   el<HTMLInputElement>('calHex').addEventListener('input', (e) => (working.hex = (e.target as HTMLInputElement).value))

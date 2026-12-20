@@ -1,5 +1,7 @@
 import { colorToHSL, hexToColor, type Rgba } from '../util/colorUtil'
 import { openCalibrate } from './calibrate'
+import type { FilamentRef } from '../../export/filamentCatalog'
+import { mountFilamentPicker, type FilamentPicker } from './filamentPicker'
 
 export interface PaletteLayerHSL {
   H: number
@@ -10,6 +12,8 @@ export interface PaletteLayerHSL {
 export interface PaletteEntry {
   name?: string
   active?: boolean
+  /** The real filament this colour is, for slicer exports. The palette key stays the calibrated hex. */
+  filament?: FilamentRef
   layers?: Record<string, PaletteLayerHSL | { hexcode?: string }>
 }
 
@@ -28,6 +32,7 @@ interface ManagerHooks {
 let hooks: ManagerHooks | null = null
 let importInputBound = false
 let searchTerm = ''
+let customFilament: FilamentPicker | null = null
 
 function $(id: string): HTMLElement | null {
   return document.getElementById(id)
@@ -389,6 +394,18 @@ function bindSearchListener(): void {
 
 function bindCustomFormListeners(): void {
   const hexInput = $('customColorHex') as HTMLInputElement | null
+  const filamentHost = $('customColorFilament')
+  if (filamentHost) {
+    // Choosing a catalog colour offers its name and official hex as a start.
+    customFilament = mountFilamentPicker(filamentHost, (ref) => {
+      const name = $('customColorName') as HTMLInputElement | null
+      if (name && !name.value.trim()) name.value = `${ref.color} [${ref.line}]`
+      if (hexInput && !/^#?[0-9A-Fa-f]{6}$/.test(hexInput.value.trim())) {
+        hexInput.value = ref.hex
+        hexInput.dispatchEvent(new Event('input'))
+      }
+    })
+  }
   const hInput = $('customColorH') as HTMLInputElement | null
   const sInput = $('customColorS') as HTMLInputElement | null
   const lInput = $('customColorL') as HTMLInputElement | null
@@ -439,6 +456,7 @@ function resetCustomForm(): void {
   if (s) s.value = '0'
   if (l) l.value = '50'
   if (err) err.textContent = ''
+  customFilament?.set(null)
   updateCustomPreview()
 }
 
@@ -490,10 +508,12 @@ export function saveCustomColor(): void {
   }
 
   const name = (nameInput?.value.trim() || `Custom ${hex}`)
+  const filament = customFilament?.get(hex, name) ?? null
   palette[hex] = {
     name: `Custom: ${name}`,
     active: true,
     layers: makeLayerRamp(hue, sat, lit),
+    ...(filament ? { filament } : {}),
   }
   h.setPalette(palette)
   savePalette(palette)

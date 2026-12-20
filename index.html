@@ -127,6 +127,7 @@
             <label class="cal-field" for="calName">Name
               <input type="text" id="calName" class="text-input" placeholder="Cyan [PLA Basic]" />
             </label>
+            <div id="calFilament"></div>
             <div class="cal-field-row">
               <label class="cal-field" for="calHex">Base colour
                 <input type="text" id="calHex" class="text-input" placeholder="#RRGGBB" maxlength="7" />
@@ -146,6 +147,44 @@
               <button type="button" id="calSave" class="palette-action-btn primary">Save colour</button>
             </div>
           </section>
+        </div>
+      </div>
+    </div>
+
+    <!-- Download all files: choose how the printable parts are packed -->
+    <div id="downloadOverlay">
+      <div class="prompt-box download-box" role="dialog" aria-modal="true" aria-labelledby="downloadTitle">
+        <h3 id="downloadTitle">Download all files</h3>
+        <p class="download-lead">
+          One ZIP with the laser and CNC drawings, assembly notes, the project and your originals. Choose how the
+          3D-printed parts come.
+        </p>
+        <div class="download-options" role="radiogroup" aria-label="3D file format">
+          <label class="download-option">
+            <input type="radio" name="downloadFormat" value="stl" />
+            <span><strong>STL files</strong><small>A folder with one STL per colour layer, plus backer and frame.</small></span>
+          </label>
+          <label class="download-option">
+            <input type="radio" name="downloadFormat" value="3mf" />
+            <span><strong>3MF</strong><small>One file for any slicer: every part keeps its colour. No print settings.</small></span>
+          </label>
+          <label class="download-option">
+            <input type="radio" name="downloadFormat" value="bambu" />
+            <span><strong>Bambu Studio project</strong><small>Lithophane, backer and frame on their own plates, with filaments and print settings set from your template.</small></span>
+          </label>
+        </div>
+        <div id="downloadBambu" class="download-bambu" hidden>
+          <div class="download-template-row">
+            <span id="downloadTemplate" class="download-template"></span>
+            <button type="button" id="downloadPickTemplate" class="settings-refresh-models-btn">Choose template…</button>
+          </div>
+          <div id="downloadFilaments" class="download-filaments"></div>
+          <p id="downloadFilamentHint" class="download-note" hidden></p>
+        </div>
+        <p id="downloadNote" class="download-note" hidden></p>
+        <div class="modal-btns">
+          <button type="button" id="downloadCancel" class="cancel-btn">Cancel</button>
+          <button type="button" id="downloadGo" class="save-btn">Download</button>
         </div>
       </div>
     </div>
@@ -182,9 +221,10 @@
           </div>
           <input type="file" id="bambuTemplateFile" accept=".3mf" hidden />
           <p class="settings-template-help">
-            Used by <em>Download for Bambu Studio</em>. In Bambu Studio, start a new project, choose the printer, process
-            and filament you print lithophanes with, then save it with File &gt; Save Project As and choose that file here.
-            It is kept in this browser and takes effect straight away.
+            Used by the <em>Bambu Studio project</em> download. In Bambu Studio, start a new project, choose the printer and
+            process you print lithophanes with, add one filament of every kind you use (for example Bambu PLA Basic and
+            Bambu PLA Matte), then save it with File &gt; Save Project As and choose that file here. It is kept in this
+            browser and takes effect straight away.
           </p>
         </div>
         <div id="settingsModelsRow" class="input-group settings-models-row" style="text-align: left">
@@ -267,7 +307,7 @@
             <h3 class="palette-title">CUSTOM COLOR</h3>
             <button type="button" class="palette-close" onclick="closePaletteManager()" title="Close">&times;</button>
           </div>
-          <p class="palette-help">Enter a hex code or H/S/L values. A 5-layer ramp is generated automatically.</p>
+          <p class="palette-help">Enter a hex code or H/S/L values. A 5-layer ramp is generated automatically. Choosing the filament lets slicer exports name it.</p>
           <div class="palette-custom-form">
             <div class="palette-custom-preview">
               <div id="customColorPreview" class="palette-custom-swatch"></div>
@@ -295,6 +335,7 @@
                 <input type="number" id="customColorL" class="dim-input" min="0" max="100" step="0.1" value="50" />
               </div>
             </div>
+            <div id="customColorFilament"></div>
             <div id="customColorError" class="palette-custom-error"></div>
           </div>
           <div class="palette-footer-actions">
@@ -754,7 +795,6 @@
       <footer class="bottombar">
         <div id="stackReadout" class="stack-readout"></div>
         <div class="bottom-actions">
-          <button type="button" id="btnBambu" class="secondary" title="The same ZIP, with one Bambu Studio project (.3mf) instead of the STL folder: lithophane, backer and frame on separate plates, filaments and print settings set">Download for Bambu Studio</button>
           <button type="button" id="btnDownloadAll" class="primary">Download all files</button>
         </div>
       </footer>

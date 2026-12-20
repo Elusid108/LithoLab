@@ -8,6 +8,8 @@ import { readFileSync, writeFileSync } from 'node:fs'
 import JSZip from 'jszip'
 import {
   buildBambuProject,
+  buildPlain3mf,
+  matchTemplateFilaments,
   checkBambuTemplate,
   describeBambuTemplate,
   readBambuTemplate,
@@ -24,6 +26,7 @@ import {
   type Plate,
 } from './threeMf.ts'
 import { positionsToBinaryStl } from '../frame/geom/stl.ts'
+import { catalogFilament, resolveFilament } from './filamentCatalog.ts'
 
 // A made-up template in the shape Bambu Studio saves: Matte first, so the filament lookup is exercised.
 const tpl: BambuTemplate = {
@@ -244,6 +247,64 @@ const wide = placeOnPlate(bb(213, 152), bed256, plain)
 ok(wide.cx === 128 && wide.cy === 128 && wide.tower === undefined, 'no room either way: left centred for the user to arrange')
 const flat = placeOnPlate(bb(200, 70), bed256, ribbed)
 ok(flat.cy === 128 && flat.tower?.y === 177 && flat.tower.x === 93, 'a wide, short lithophane gets a square tower behind it')
+
+// which real filament a palette colour is
+const sakura = resolveFilament({ name: 'Matte Sakura Pink [PLA Matte]' }, '#E4BDD0')
+ok(sakura?.brand === 'Bambu Lab' && sakura.line === 'PLA Matte' && sakura.color === 'Sakura Pink' && sakura.hex === '#E8AFCF' && sakura.slicerId === 'GFA01', "a palette name resolves to the maker's colour, with its official hex and id")
+ok(resolveFilament({ name: 'Cyan [PLA Basic]' }, '#0086D6')?.slicerId === 'GFA00', 'a PLA Basic name resolves too')
+ok(resolveFilament({ name: 'White [PLA Basic]' }, '#FFFFFF')?.color === 'Jade White', 'an unlisted name falls back to the hex within its line')
+ok(resolveFilament({ name: 'Custom: skin' }, '#E7CEB5') === null && resolveFilament({ name: 'Teal [PLA Basic]' }, '#123456') === null, 'colours that are not in the catalog stay unspecified')
+const poly = resolveFilament({ name: 'Custom: teal', filament: { brand: 'Polymaker', line: 'PolyTerra PLA', color: 'Teal' } }, '#1A8C8C')
+ok(poly?.brand === 'Polymaker' && poly.hex === '#1A8C8C' && poly.slicerId === undefined, 'any other brand is kept as typed, with the palette hex and no slicer id')
+ok(resolveFilament({ name: 'x', filament: { brand: 'bambu lab', line: 'pla matte', color: 'latte brown', hex: '#000000' } }, '#111111')?.hex === '#D3B7A7', 'a saved catalog colour always takes the catalog hex')
+ok(catalogFilament('Bambu Lab', 'PLA Matte', 'No Such Colour') === null, 'unknown catalog colours are refused')
+
+// slots that know their filament are written with the official colour and the right preset
+const bambuTpl: BambuTemplate = {
+  settings: {
+    ...tpl.settings,
+    filament_settings_id: ['Bambu PLA Basic @BBL X1C', 'Bambu PLA Matte @BBL X1C', 'PolyTerra PLA @BBL X1C'],
+    filament_ids: ['GFA00', 'GFA01', 'GFL01'],
+    filament_vendor: ['Bambu Lab', 'Bambu Lab', 'Polymaker'],
+    filament_colour: ['#111111', '#222222', '#333333'],
+    filament_map: ['1', '1', '1'],
+    filament_type: ['PLA', 'PLA', 'PLA'],
+    filament_prime_volume: ['30', '45', '30'],
+    filament_self_index: ['1', '1', '2', '2', '3', '3'],
+    nozzle_temperature: ['211', '212', '221', '222', '231', '232'],
+    filament_made_up_note: ['basic', 'matte', 'poly'],
+    different_settings_to_system: ['', '', '', '', ''],
+    inherits_group: ['', '', '', '', ''],
+  },
+}
+const known = mapLithoLayers([], [
+  { names: ['Matte Sakura Pink [PLA Matte]'], hexes: ['#E4BDD0'], file: 'a', refs: [sakura] },
+  { names: ['Custom: teal'], hexes: ['#1A8C8C'], file: 'b', refs: [poly] },
+  { names: ['Custom: skin'], hexes: ['#E7CEB5'], file: 'c', refs: [null] },
+  { names: ['White [PLA Basic]'], hexes: ['#FFFFFF'], file: 'd', refs: [resolveFilament({ name: 'White [PLA Basic]' }, '#FFFFFF')] },
+]).filaments
+ok(known.map((f) => f.color).join() === '#E8AFCF,#1A8C8C,#E7CEB5,#FFFFFF', "known filaments export the maker's hex; the rest their palette hex")
+ok(known[0]!.name === 'Bambu Lab PLA Matte Sakura Pink' && known[0]!.kind === 'matte' && known[2]!.name === 'Custom: skin', 'filaments are named after the real filament')
+const picks = matchTemplateFilaments(bambuTpl, known)
+ok(picks.map((m) => m.index).join() === '1,2,0,0' && picks.every((m) => m.exact), 'presets are picked by filament id, then by brand and line')
+const knownPs = projectSettings(bambuTpl, known)
+ok((knownPs.filament_ids as string[]).join() === 'GFA01,GFL01,GFA00,GFA00' && (knownPs.filament_colour as string[])[0] === '#E8AFCF', 'the project carries the filament id and official colour Bambu Studio matches on')
+const basicOnly: BambuTemplate = { settings: { ...bambuTpl.settings, filament_settings_id: ['Bambu PLA Basic @BBL X1C'], filament_ids: ['GFA00'], filament_vendor: ['Bambu Lab'] } }
+const short = matchTemplateFilaments(basicOnly, known)
+ok(short.map((m) => m.exact).join() === 'false,false,true,true' && short[0]!.preset === 'Bambu PLA Basic @BBL X1C', 'a filament whose line is missing from the template is flagged')
+const renamed: BambuTemplate = { settings: { ...bambuTpl.settings, filament_ids: ['P1', 'P2', 'P3'] } }
+ok(matchTemplateFilaments(renamed, known)[0]!.index === 1, 'without a matching id the preset name decides')
+
+// plain 3MF
+const plainZip = await JSZip.loadAsync(await (await buildPlain3mf(plates, filaments, 'check')).arrayBuffer())
+const plainModel = await plainZip.file('3D/3dmodel.model')!.async('string')
+ok(!!plainZip.file('[Content_Types].xml') && !!plainZip.file('_rels/.rels') && Object.keys(plainZip.files).length === 3, 'the plain 3MF is one model file')
+ok((plainModel.match(/<base /g) ?? []).length === 5 && /<base name="Cyan \[PLA Basic\]" displaycolor="#0086D6"\/>/.test(plainModel), 'every filament is a named base material')
+ok((plainModel.match(/<item /g) ?? []).length === 3 && (plainModel.match(/<component /g) ?? []).length === 9, 'three objects keep their nine parts')
+ok((plainModel.match(/pid="1" pindex="3"/g) ?? []).length === 4 && (plainModel.match(/pindex="4"/g) ?? []).length === 2, 'parts point at their filament')
+ok(!/BambuStudio/.test(plainModel), 'no slicer-specific settings')
+const xs = [...plainModel.matchAll(/<item objectid="\d+" transform="1 0 0 0 1 0 0 0 1 ([-\d.]+) /g)].map((x) => Number(x[1]))
+ok(xs.join() === '31.5,123,238', 'objects sit side by side, 10 mm apart')
 
 const [outPath, templatePath] = process.argv.slice(2)
 if (outPath && templatePath) {

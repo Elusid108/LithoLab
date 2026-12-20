@@ -46,6 +46,12 @@ The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-laye
 ## Versioning and changelog
 Every change that ships must bump `version` in `package.json` (shown in the app header) and add a `## vX.Y.Z changes` section below, newest first. Use a patch bump for fixes, a minor bump for new features, and a major bump for breaking changes. `npm version <x.y.z> --no-git-tag-version` updates `package.json` and `package-lock.json` together.
 
+## v3.6.0 changes
+* **One Download button.** *Download all files* now opens a small dialog where you choose how the 3D-printed parts come: **STL files** (as before), a single **3MF** that any slicer opens with every part in its own colour, or the **Bambu Studio project**. The separate *Download for Bambu Studio* button is gone, and your last choice is remembered. Everything else in the ZIP (laser and CNC drawings, notes, project, originals) is the same in all three.
+* **Official filament colours in Bambu Studio.** Each palette colour can now say which real filament it is. The Bambu Studio project is written with that filament's official colour and filament type, so Bambu Studio shows it as the Bambu colour (Sakura Pink, Dark Brown, Latte Brown and so on) instead of a custom one. The built-in palette colours are recognised automatically from their names; nothing needs redoing.
+* **Any brand.** In *Calibrate from photo* and *Add Custom Color* there is a new *Filament brand* choice. Pick Bambu Lab to choose from its colour list, or *Other brand* to type any brand and type; the export then just carries your colour. Calibrated colours are untouched: the calibration still drives the lithophane, and the official colour is only what the slicer shows.
+* **Template check before you download.** With the Bambu Studio project selected, the dialog lists the filaments it will write and the preset from your template each one uses. If your template has no filament of a needed kind (for example no Bambu PLA Matte), that row is flagged. Add one filament of each kind you print with to your template project.
+
 ## v3.5.2 changes
 * Fixed the website build. The hosted copy on GitHub Pages had stopped updating after 3.2.0 because the build failed there; it now builds and publishes again, so the site carries everything from 3.3.0 onward.
 
