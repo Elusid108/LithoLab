@@ -46,6 +46,9 @@ The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-laye
 ## Versioning and changelog
 Every change that ships must bump `version` in `package.json` (shown in the app header) and add a `## vX.Y.Z changes` section below, newest first. Use a patch bump for fixes, a minor bump for new features, and a major bump for breaking changes. `npm version <x.y.z> --no-git-tag-version` updates `package.json` and `package-lock.json` together.
 
+## v3.5.1 changes
+* The four buttons at the bottom of the Material Colors dialog (Calibrate from photo, Add Custom Color, Import JSON, Export JSON) now sit on a single row. The dialog is slightly wider to fit them.
+
 ## v3.5.0 changes
 * **Calibrate from photo, built in.** The LithoPalletGen calibration tool is now part of LithoLab, so a colour can be calibrated without exporting and importing a palette file. Open the Material Colors dialog and click *Calibrate from photo*, or hover a colour tile and click its eyedropper.
   1. Upload (or drop) a photo of your printed colour swatches. Several photos can be added and switched between.

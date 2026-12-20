@@ -901,7 +901,7 @@ textarea.ai-outpaint-prompt {
 .palette-action-btn.primary { background: var(--accent); color: #ffffff; }
 
 .palette-box {
-    width: 520px;
+    width: 580px;
     max-width: 94vw;
     max-height: 90vh;
     box-sizing: border-box;
@@ -1036,6 +1036,8 @@ textarea.ai-outpaint-prompt {
     border-top: 1px solid var(--soft);
     padding-top: 14px;
 }
+/* The four main actions share one row; they only wrap on a narrow screen. */
+#paletteViewMain .palette-footer-actions .palette-action-btn { flex: 1 1 auto; white-space: nowrap; }
 
 .palette-available-list {
     flex: 1;
