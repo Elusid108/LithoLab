@@ -519,3 +519,48 @@ button.secondary:disabled { opacity: 0.5; }
   margin: 8px 0 0;
   line-height: 1.4;
 }
+
+/* download dialog */
+.download-box { width: min(520px, 92vw); text-align: left; padding: 24px 28px; }
+.download-box h3 { margin-top: 0; }
+.download-lead { font-size: 13px; color: var(--ink-2); line-height: 1.45; margin: 0 0 14px; }
+.download-options { display: flex; flex-direction: column; gap: 8px; margin-bottom: 14px; }
+.download-option {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 8px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.download-option:hover { background: var(--hover); }
+.download-option:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.download-option:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
+.download-option input { margin: 3px 0 0; accent-color: var(--accent); }
+.download-option span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.download-option strong { font-size: 14px; color: var(--ink); }
+.download-option small { font-size: 12px; color: var(--ink-2); line-height: 1.4; }
+.download-bambu { margin-bottom: 14px; }
+.download-template-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.download-template { font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; min-width: 0; }
+.download-template-row button { flex: 0 0 auto; }
+.download-filaments { display: flex; flex-direction: column; gap: 4px; max-height: 20vh; overflow-y: auto; }
+.download-bambu .download-note { margin: 8px 0 0; }
+.download-filament { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 4px; background: var(--inset); }
+.download-filament.warn { background: var(--warn-bg); }
+.download-filament-num { flex: 0 0 16px; font-size: 12px; color: var(--ink-3); text-align: right; font-variant-numeric: tabular-nums; }
+.download-filament-swatch { flex: 0 0 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line-2); }
+.download-filament-text { display: flex; flex-direction: column; min-width: 0; }
+.download-filament-text strong { font-size: 13px; color: var(--ink); }
+.download-filament-text small { font-size: 11px; color: var(--ink-2); line-height: 1.35; overflow-wrap: anywhere; }
+.download-filament.warn small { color: var(--warn); }
+.download-note { font-size: 12px; color: var(--warn); background: var(--warn-bg); padding: 8px 10px; border-radius: 4px; margin: 0 0 14px; line-height: 1.4; }
+
+/* filament picker (palette dialogs) */
+.filament-picker { display: flex; flex-direction: column; gap: 8px; flex: 0 0 auto; }
+.filament-picker [hidden] { display: none; }
+.filament-picker-color { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.filament-picker-color select { min-width: 0; }
+.filament-picker-swatch { flex: 0 0 18px; height: 18px; border-radius: 50%; border: 1px solid var(--line-2); }
+.filament-picker-swatch.empty { border-style: dashed; }

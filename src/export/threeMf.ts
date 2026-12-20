@@ -15,6 +15,7 @@
  */
 import JSZip from 'jszip'
 import { FILAMENT_KEYS } from './filamentKeys.ts'
+import type { FilamentRef } from './filamentCatalog.ts'
 
 export interface Part {
   name: string
@@ -39,9 +40,16 @@ export interface Plate {
 export type FilamentKind = 'basic' | 'matte'
 
 export interface Filament {
-  /** #RRGGBB */
+  /** #RRGGBB the slicer shows: the maker's official hex when the filament is known. */
   color: string
   kind: FilamentKind
+  /** What to call it, e.g. "Bambu Lab PLA Matte Sakura Pink". */
+  name?: string
+  brand?: string
+  /** Product line, e.g. "PLA Matte". */
+  line?: string
+  /** Bambu Studio's filament id for the line, e.g. "GFA01". */
+  slicerId?: string
 }
 
 /** Settings read from a project saved by Bambu Studio (its Metadata/project_settings.config). */
@@ -91,11 +99,50 @@ export function describeBambuTemplate(t: BambuTemplate): { printer: string; proc
   }
 }
 
-/** Which of the template's filaments stands in for a filament of this kind (0-based). */
-function templateFilament(ids: string[], kind: FilamentKind): number {
+export interface TemplateMatch {
+  /** Which of the template's filaments stands in for this one (0-based). */
+  index: number
+  /** That filament's preset name. */
+  preset: string
+  /** False when the template has no preset for this filament's line, so a stand-in is used. */
+  exact: boolean
+}
+
+/**
+ * Picks the template filament a filament is written with: the one with the same filament id, else
+ * the one whose preset is named after the same brand and line, else the same line, else any
+ * preset of the same finish (matte or not).
+ */
+function templateFilament(s: Record<string, unknown>, f: Filament): TemplateMatch {
+  const ids = strings(s.filament_settings_id)
+  const fids = strings(s.filament_ids)
+  const vendors = strings(s.filament_vendor)
+  const at = (index: number, exact: boolean): TemplateMatch => ({ index, preset: ids[index] ?? '', exact })
+  const has = (id: string, part: string): boolean => id.toLowerCase().includes(part.trim().toLowerCase())
+  if (f.slicerId && fids.length === ids.length) {
+    const i = fids.indexOf(f.slicerId)
+    if (i >= 0) return at(i, true)
+  }
+  if (f.line) {
+    const line = f.line
+    // "Bambu PLA Matte @BBL X1C": the line, after the brand's first word
+    const brandWord = f.brand?.trim().split(/\s+/)[0] ?? ''
+    const ofBrand = (id: string, i: number): boolean =>
+      brandWord !== '' && (has(id, brandWord) || (vendors[i] ?? '').toLowerCase() === f.brand!.trim().toLowerCase())
+    let i = ids.findIndex((id, k) => has(id, line) && ofBrand(id, k))
+    if (i >= 0) return at(i, true)
+    i = ids.findIndex((id) => has(id, line))
+    // The right line from another maker: fine, unless the slicer must know the filament by its id.
+    if (i >= 0) return at(i, !f.slicerId)
+  }
   const matte = (id: string): boolean => /matte/i.test(id)
-  const i = ids.findIndex((id) => (kind === 'matte' ? matte(id) : !matte(id)))
-  return i < 0 ? 0 : i
+  const i = ids.findIndex((id) => (f.kind === 'matte' ? matte(id) : !matte(id)))
+  return at(i < 0 ? 0 : i, !f.line && !f.slicerId)
+}
+
+/** For every filament, the template preset it will be written with. */
+export function matchTemplateFilaments(template: BambuTemplate, filaments: Filament[]): TemplateMatch[] {
+  return filaments.map((f) => templateFilament(template.settings, f))
 }
 
 export interface BuildOptions {
@@ -237,7 +284,7 @@ export function projectSettings(
   const ids = strings(s.filament_settings_id)
   const count = ids.length // filaments in the template
   const n = filaments.length
-  const from = filaments.map((f) => templateFilament(ids, f.kind))
+  const from = filaments.map((f) => templateFilament(s, f).index)
   // Per-filament settings: the known ones, plus any filament_* array of a matching length.
   const keys = new Set(FILAMENT_KEYS)
   for (const [key, v] of Object.entries(s)) {
@@ -530,6 +577,67 @@ export async function buildBambuProject(platesIn: Plate[], opts: BuildOptions): 
   return { blob, oversize, bed }
 }
 
+/* ---------- plain 3MF, for any slicer ---------- */
+
+/** Gap between objects laid out in a row, mm. */
+const ROW_GAP = 10
+
+/**
+ * Writes a plain 3MF (core specification only): every object keeps its parts, and every part
+ * names its filament and colour as a base material. It carries no printer or print settings, so
+ * any slicer opens it. Objects sit side by side in a row.
+ */
+export async function buildPlain3mf(platesIn: Plate[], filaments: Filament[], title: string): Promise<Blob> {
+  const objects = platesIn.flatMap((p) => p.objects).map((o) => ({ ...o, parts: o.parts.filter((x) => x.positions.length >= 9) })).filter((o) => o.parts.length > 0)
+  if (objects.length === 0) throw new Error('Nothing to export.')
+  if (filaments.length === 0) throw new Error('No filaments given.')
+  const MATERIALS = 1
+  let nextId = 2
+  const resources: string[] = [
+    `  <basematerials id="${MATERIALS}">\n` +
+      filaments.map((f, i) => `   <base name="${esc(f.name ?? `Filament ${i + 1}`)}" displaycolor="${f.color.toUpperCase()}"/>`).join('\n') +
+      `\n  </basematerials>`,
+  ]
+  const items: string[] = []
+  let x = 0
+  for (const obj of objects) {
+    const b = boundsOf(obj.parts)
+    const cx = (b.minX + b.maxX) / 2
+    const cy = (b.minY + b.maxY) / 2
+    const components: string[] = []
+    for (const part of obj.parts) {
+      const id = nextId++
+      const slot = Math.min(Math.max(part.filament, 1), filaments.length) - 1
+      resources.push(`  <object id="${id}" name="${esc(part.name)}" type="model" pid="${MATERIALS}" pindex="${slot}">\n${meshXml(part.positions, cx, cy, b.minZ).xml}\n  </object>`)
+      components.push(`    <component objectid="${id}"/>`)
+    }
+    const objId = nextId++
+    resources.push(`  <object id="${objId}" name="${esc(obj.name)}" type="model">\n   <components>\n${components.join('\n')}\n   </components>\n  </object>`)
+    const w = b.maxX - b.minX
+    items.push(`  <item objectid="${objId}" transform="1 0 0 0 1 0 0 0 1 ${num(x + w / 2)} ${num((b.maxY - b.minY) / 2)} 0"/>`)
+    x += w + ROW_GAP
+  }
+  const zip = new JSZip()
+  const add = (path: string, text: string): void => {
+    zip.file(path, text, { createFolders: false })
+  }
+  add(
+    '[Content_Types].xml',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n</Types>`,
+  )
+  add(
+    '_rels/.rels',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="${REL_MODEL}"/>\n</Relationships>`,
+  )
+  add(
+    '3D/3dmodel.model',
+    `<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n` +
+      ` <metadata name="Title">${esc(title)}</metadata>\n <metadata name="Application">LithoLab</metadata>\n` +
+      ` <resources>\n${resources.join('\n')}\n </resources>\n <build>\n${items.join('\n')}\n </build>\n</model>\n`,
+  )
+  return zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } })
+}
+
 /* ---------- lithophane layers -> filament slots ---------- */
 
 export interface LayerFile {
@@ -544,20 +652,37 @@ export interface ColorSlot {
   hexes: string[]
   /** The layer STL name this slot prints, after "layer-" (and an optional "<n>-" prefix). */
   file: string
+  /** The real filament behind each colour, where known (same order as `hexes`). */
+  refs?: (FilamentRef | null)[]
 }
 
 export const filamentKind = (name: string): FilamentKind => (/matte/i.test(name) ? 'matte' : 'basic')
+
+/** The filament a colour slot is loaded with first. */
+function slotFilament(s: ColorSlot): Filament {
+  const ref = s.refs?.[0]
+  const name = s.names[0] ?? ''
+  if (!ref) return { color: s.hexes[0] ?? '#FFFFFF', kind: filamentKind(name), ...(name ? { name } : {}) }
+  return {
+    color: ref.hex,
+    kind: filamentKind(ref.line || name),
+    name: [ref.brand, ref.line, ref.color].filter(Boolean).join(' '),
+    brand: ref.brand,
+    ...(ref.line ? { line: ref.line } : {}),
+    ...(ref.slicerId ? { slicerId: ref.slicerId } : {}),
+  }
+}
 
 /**
  * Assigns every lithophane layer to a filament. Each colour slot gets its own filament; the base
  * plate, border and texture print in white (the slot holding #FFFFFF, else the last slot).
  */
 export function mapLithoLayers(files: LayerFile[], slots: ColorSlot[]): { parts: Part[]; filaments: Filament[] } {
-  const filaments: Filament[] = slots.map((s) => ({ color: s.hexes[0] ?? '#FFFFFF', kind: filamentKind(s.names[0] ?? '') }))
+  const filaments: Filament[] = slots.map(slotFilament)
   let white = slots.findIndex((s) => s.hexes.some((h) => h.toUpperCase() === '#FFFFFF'))
   if (white < 0) white = slots.length - 1
   if (white < 0) {
-    filaments.push({ color: '#FFFFFF', kind: 'basic' })
+    filaments.push({ color: '#FFFFFF', kind: 'basic', name: 'White' })
     white = 0
   }
   const parts = files.map((f) => {

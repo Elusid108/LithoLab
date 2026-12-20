@@ -1,8 +1,11 @@
 import JSZip from 'jszip'
 import {
   buildBambuProject,
+  buildPlain3mf,
+  describeBambuTemplate,
   flipFaceDown,
   mapLithoLayers,
+  matchTemplateFilaments,
   parseBinaryStl,
   type BambuTemplate,
   type Filament,
@@ -37,7 +40,7 @@ import {
 import { LAYER_ORDER, StackViewer, type LayerId, type ViewMode } from '../frame/preview/viewer.ts'
 import { renderProfileSketch } from '../frame/ui/profileSketch.ts'
 import { lithoBridge } from '../litho/bridge.ts'
-import { buildExportZip, exportDownload, getLithoArtwork, getLithoOutline, lithoPreviewsReady, type LithoExport } from '../litho/main.ts'
+import { buildExportZip, exportDownload, getLithoArtwork, getLithoOutline, lithoPreviewsReady, lithoSlots, type LithoExport } from '../litho/main.ts'
 import { downloadBlob, safeFileName } from '../litho/util/fileName.ts'
 import { drawingToDxf, drawingToSvg, type LaserDrawing } from '../panel/laserFile.ts'
 import { DEFAULT_ROUTER, buildRouterJob, routerSetupSheet, routerToDxf, routerToSvg, type RouterJob, type RouterSettings } from '../panel/routerFile.ts'
@@ -384,27 +387,36 @@ async function downloadOne(kind: string): Promise<void> {
   downloadBlob(blob, p[1])
 }
 
-async function downloadAll(): Promise<void> {
+/** How the 3D-printed parts come in the download. */
+type DownloadFormat = 'stl' | '3mf' | 'bambu'
+const FORMAT_KEY = 'litholab.downloadFormat'
+
+function savedFormat(): DownloadFormat {
+  try {
+    const v = localStorage.getItem(FORMAT_KEY)
+    if (v === 'stl' || v === '3mf' || v === 'bambu') return v
+  } catch {
+    /* ignore */
+  }
+  return 'stl'
+}
+
+/** The ZIP as it always was: the printable parts as separate STL files in stl/. */
+async function downloadStlZip(): Promise<void> {
   if (lithoPreviewsReady()) {
     await exportDownload()
     return
   }
-  const btn = $<HTMLButtonElement>('btnDownloadAll')
-  btn.disabled = true
-  try {
-    const files = await extraFiles()
-    const zip = new JSZip()
-    for (const [name, blob] of Object.entries(files)) zip.file(name, blob)
-    const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
-    downloadBlob(blob, `${safeFileName(lithoName)}-frame-and-laser.zip`)
-    setStatus('Downloaded frame and laser files. Generate previews to include the lithophane STLs.')
-  } finally {
-    btn.disabled = false
-  }
+  const files = await extraFiles()
+  const zip = new JSZip()
+  for (const [name, blob] of Object.entries(files)) zip.file(name, blob)
+  const blob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
+  downloadBlob(blob, `${safeFileName(lithoName)}-frame-and-laser.zip`)
+  setStatus('Downloaded frame and laser files. Generate previews to include the lithophane STLs.')
 }
 
 /** Filament for the backer and frame plates: its own slot, so it never clashes with a lithophane colour. */
-const FRAME_FILAMENT = { color: '#2B2629', kind: 'basic' as const }
+const FRAME_FILAMENT: Filament = { color: '#2B2629', kind: 'basic', name: 'Frame and backer' }
 
 /**
  * Project-wide print settings for the lithophane, on top of the template's process: solid, two
@@ -440,105 +452,250 @@ function structuralPart(template: BambuTemplate): Record<string, string> {
   }
 }
 
+/** The download ZIP with its printable parts read back out, grouped the way they print. */
+interface Printables {
+  zip: JSZip
+  base: string
+  /** Null when previews have not been generated: there is no lithophane to export. */
+  litho: LithoExport | null
+  hasLayers: boolean
+  plates: Plate[]
+  filaments: Filament[]
+}
+
 /**
- * Second download: the same ZIP as "Download all files", but the printable parts come as one
- * Bambu Studio project (.3mf) instead of the stl/ folder. Lithophane, backer and frame each get
- * their own plate, with filaments and print settings already set.
+ * Builds the usual ZIP and reads its STLs back as plates: lithophane, backer and frame, each with
+ * its filament slot. `template` (Bambu Studio only) sets the print settings of backer and frame.
  */
-async function downloadBambuZip(): Promise<void> {
-  const btn = $<HTMLButtonElement>('btnBambu')
-  const template = loadBambuTemplate()
-  if (!template) {
+async function collectPrintables(template: BambuTemplate | null): Promise<Printables | null> {
+  let zip: JSZip
+  let litho: LithoExport | null = null
+  let base = safeFileName(lithoName)
+  if (lithoPreviewsReady()) {
+    litho = await buildExportZip(true)
+    if (!litho) return null
+    base = litho.base
+    zip = await JSZip.loadAsync(litho.zip)
+  } else {
+    zip = new JSZip()
+    for (const [name, blob] of Object.entries(await extraFiles())) zip.file(name, blob)
+  }
+  const mesh = async (path: string): Promise<Float32Array | null> => {
+    const entry = zip.file(path)
+    return entry ? parseBinaryStl(await entry.async('arraybuffer')) : null
+  }
+
+  const plates: Plate[] = []
+  let filaments: Filament[] = []
+  const layers: LayerFile[] = []
+  for (const entry of zip.file(/^stl\/layer-.*\.stl$/)) {
+    layers.push({ name: entry.name.slice(4, -4), positions: parseBinaryStl(await entry.async('arraybuffer')) })
+  }
+  const hasLayers = layers.length > 0 && litho !== null
+  if (hasLayers) {
+    const mapped = mapLithoLayers(layers, litho!.slots)
+    filaments = mapped.filaments
+    plates.push({ name: 'Lithophane', objects: [{ name: base, parts: mapped.parts }] })
+  }
+  const backer = await mesh('stl/backer.stl')
+  const frame = await mesh('stl/frame.stl')
+  if (backer || frame) filaments.push(FRAME_FILAMENT)
+  const slot = filaments.length
+  const structural = (name: string, positions: Float32Array): Plate => ({
+    name,
+    objects: [{ name, parts: [{ name, positions, filament: slot }], ...(template ? { settings: structuralPart(template) } : {}) }],
+  })
+  if (backer) plates.push(structural('Backer', backer))
+  // The frame prints face down, so the rabbet opens upward and needs no support.
+  if (frame) plates.push(structural('Frame', flipFaceDown(frame)))
+  return { zip, base, litho, hasLayers, plates, filaments }
+}
+
+/** "No Bambu PLA Matte preset in the template" notes for filaments written with a stand-in preset. */
+function presetWarnings(template: BambuTemplate, filaments: Filament[]): string[] {
+  const out = new Set<string>()
+  matchTemplateFilaments(template, filaments).forEach((m, i) => {
+    const f = filaments[i]!
+    if (!m.exact) out.add(`${f.name ?? f.color} uses ${m.preset}: the template has no ${f.line ?? 'matching'} filament.`)
+  })
+  return [...out]
+}
+
+/**
+ * "Download all files": the same ZIP every time (frame, laser and CNC files, notes, project,
+ * originals); `format` decides how the printable parts are packed. STL: an stl/ folder. 3MF: one
+ * plain .3mf for any slicer. Bambu: one Bambu Studio project, with lithophane, backer and frame
+ * on their own plates and filaments and print settings already set.
+ */
+async function downloadAs(format: DownloadFormat): Promise<void> {
+  const btn = $<HTMLButtonElement>('btnDownloadAll')
+  const template = format === 'bambu' ? loadBambuTemplate() : null
+  if (format === 'bambu' && !template) {
     setStatus('Choose a Bambu Studio template in Settings first: a project saved from your Bambu Studio.')
     ;(window as unknown as { openSettings?: () => void }).openSettings?.()
     return
   }
+  const label = format === 'bambu' ? 'Bambu Studio' : '3MF'
   btn.disabled = true
   try {
-    let zip: JSZip
-    let litho: LithoExport | null = null
-    let base = safeFileName(lithoName)
-    if (lithoPreviewsReady()) {
-      litho = await buildExportZip(true)
-      if (!litho) return
-      base = litho.base
-      zip = await JSZip.loadAsync(litho.zip)
-    } else {
-      zip = new JSZip()
-      for (const [name, blob] of Object.entries(await extraFiles())) zip.file(name, blob)
+    if (format === 'stl') {
+      await downloadStlZip()
+      return
     }
-    setStatus('Building the Bambu Studio project…', true)
-    const mesh = async (path: string): Promise<Float32Array | null> => {
-      const entry = zip.file(path)
-      return entry ? parseBinaryStl(await entry.async('arraybuffer')) : null
-    }
-
-    const plates: Plate[] = []
-    let filaments: Filament[] = []
-    const layers: LayerFile[] = []
-    for (const entry of zip.file(/^stl\/layer-.*\.stl$/)) {
-      layers.push({ name: entry.name.slice(4, -4), positions: parseBinaryStl(await entry.async('arraybuffer')) })
-    }
-    if (layers.length && litho) {
-      const mapped = mapLithoLayers(layers, litho.slots)
-      filaments = mapped.filaments
-      plates.push({
-        name: 'Lithophane',
-        objects: [
-          {
-            name: base,
-            parts: mapped.parts,
-          },
-        ],
-      })
-    }
-    const backer = await mesh('stl/backer.stl')
-    const frame = await mesh('stl/frame.stl')
-    if (backer || frame) filaments.push(FRAME_FILAMENT)
-    const slot = filaments.length
-    const structural = (name: string, positions: Float32Array): Plate => ({
-      name,
-      objects: [{ name, parts: [{ name, positions, filament: slot }], settings: structuralPart(template) }],
-    })
-    if (backer) plates.push(structural('Backer', backer))
-    // The frame prints face down, so the rabbet opens upward and needs no support.
-    if (frame) plates.push(structural('Frame', flipFaceDown(frame)))
-    if (plates.length === 0) {
+    const p = await collectPrintables(template)
+    if (!p) return
+    if (p.plates.length === 0) {
       setStatus('Nothing printable to export yet. Check the notes for each layer.')
       return
     }
-
-    const project = await buildBambuProject(plates, {
-      title: base,
-      template,
-      filaments,
-      processOverrides:
-        litho && layers.length
-          ? { ...LITHO_PROCESS, layer_height: mm(litho.layerHeight), initial_layer_print_height: mm(litho.plateThickness) }
+    const { zip, base, litho, plates, filaments } = p
+    setStatus(format === 'bambu' ? 'Building the Bambu Studio project…' : 'Building the 3MF…', true)
+    const bits: string[] = []
+    let blob: Blob
+    if (template) {
+      const project = await buildBambuProject(plates, {
+        title: base,
+        template,
+        filaments,
+        processOverrides: p.hasLayers
+          ? { ...LITHO_PROCESS, layer_height: mm(litho!.layerHeight), initial_layer_print_height: mm(litho!.plateThickness) }
           : {},
-    })
+      })
+      blob = project.blob
+      bits.push(...presetWarnings(template, filaments))
+      if (project.oversize.length) bits.push(`Larger than the ${project.bed.width} mm bed: ${project.oversize.join(', ')}.`)
+    } else {
+      blob = await buildPlain3mf(plates, filaments, base)
+    }
 
     const projectName = `${base}.3mf`
     for (const path of Object.keys(zip.files)) if (path.startsWith('stl/')) zip.remove(path)
-    zip.file(projectName, project.blob, { compression: 'STORE' })
+    zip.file(projectName, blob, { compression: 'STORE' })
     const notes = zip.file('assembly.txt')
     if (notes) {
       const text = await notes.async('string')
       zip.file('assembly.txt', text.replace(/stl\/(backer|frame)\.stl/g, projectName))
     }
     const out = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' })
-    downloadBlob(out, `${base}-bambu.zip`)
+    const zipName = `${base}-${format}.zip`
+    downloadBlob(out, zipName)
 
-    const bits = [`Downloaded ${base}-bambu.zip with ${projectName}: ${plates.map((p) => p.name.toLowerCase()).join(', ')} on separate plates.`]
+    const parts = plates.map((x) => x.name.toLowerCase()).join(', ')
+    bits.unshift(
+      template
+        ? `Downloaded ${zipName} with ${projectName}: ${parts} on separate plates.`
+        : `Downloaded ${zipName} with ${projectName}: ${parts}.`,
+    )
     if (!litho) bits.push('Generate previews first to include the lithophane.')
-    if (project.oversize.length) bits.push(`Larger than the ${project.bed.width} mm bed: ${project.oversize.join(', ')}.`)
     setStatus(bits.join(' '))
   } catch (e) {
     console.error(e)
-    setStatus(`Bambu Studio export failed: ${e instanceof Error ? e.message : String(e)}`)
+    setStatus(`${label} export failed: ${e instanceof Error ? e.message : String(e)}`)
   } finally {
     btn.disabled = false
   }
+}
+
+/* ---------- download dialog ---------- */
+
+/** The filaments a Bambu Studio project would be written with right now, without building it. */
+function plannedFilaments(): Filament[] {
+  const slots = lithoPreviewsReady() ? lithoSlots() : null
+  const filaments = slots ? mapLithoLayers([], slots).filaments : []
+  if (last?.frame || last?.backer) filaments.push(FRAME_FILAMENT)
+  return filaments
+}
+
+function renderDownloadDialog(): void {
+  const format = document.querySelector<HTMLInputElement>('input[name="downloadFormat"]:checked')?.value as DownloadFormat | undefined
+  const bambu = $('downloadBambu')
+  const go = $<HTMLButtonElement>('downloadGo')
+  const note = $('downloadNote')
+  note.textContent = lithoPreviewsReady() ? '' : 'Previews are not generated yet, so the lithophane is left out. Generate previews to include it.'
+  note.hidden = note.textContent === ''
+  bambu.hidden = format !== 'bambu'
+  go.disabled = false
+  if (format !== 'bambu') return
+
+  const template = loadBambuTemplate()
+  const info = $('downloadTemplate')
+  const table = $('downloadFilaments')
+  info.replaceChildren()
+  table.replaceChildren()
+  $('downloadPickTemplate').textContent = template ? 'Change template…' : 'Choose template…'
+  $('downloadFilamentHint').hidden = true
+  if (!template) {
+    info.textContent = 'No template chosen yet. Pick a project saved from your Bambu Studio in Settings.'
+    go.disabled = true
+    return
+  }
+  const d = describeBambuTemplate(template)
+  info.textContent = `${d.printer} · ${d.process}`
+  const filaments = plannedFilaments()
+  const matches = matchTemplateFilaments(template, filaments)
+  filaments.forEach((f, i) => {
+    const m = matches[i]!
+    const row = document.createElement('div')
+    row.className = 'download-filament' + (m.exact ? '' : ' warn')
+    const num = document.createElement('span')
+    num.className = 'download-filament-num'
+    num.textContent = String(i + 1)
+    const sw = document.createElement('span')
+    sw.className = 'download-filament-swatch'
+    sw.style.background = f.color
+    const text = document.createElement('span')
+    text.className = 'download-filament-text'
+    const name = document.createElement('strong')
+    name.textContent = f.name ?? f.color
+    const preset = document.createElement('small')
+    preset.textContent = m.exact ? m.preset : `Not in the template: uses ${m.preset}`
+    text.append(name, preset)
+    row.append(num, sw, text)
+    table.append(row)
+  })
+  const missing = [...new Set(filaments.filter((_, i) => !matches[i]!.exact).map((f) => [f.brand?.split(' ')[0], f.line].filter(Boolean).join(' ')))]
+  const hint = $('downloadFilamentHint')
+  hint.hidden = missing.length === 0
+  hint.textContent = `Add a ${missing.join(' and a ')} filament to your template so Bambu Studio recognises ${missing.length > 1 || filaments.filter((_, i) => !matches[i]!.exact).length > 1 ? 'these colours' : 'this colour'}.`
+}
+
+function openDownloadDialog(): void {
+  const format = savedFormat()
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="downloadFormat"]')) r.checked = r.value === format
+  renderDownloadDialog()
+  $('downloadOverlay').style.display = 'flex'
+  $('downloadGo').focus()
+}
+
+function closeDownloadDialog(): void {
+  $('downloadOverlay').style.display = 'none'
+}
+
+function initDownloadDialog(): void {
+  $('btnDownloadAll').addEventListener('click', openDownloadDialog)
+  $('downloadCancel').addEventListener('click', closeDownloadDialog)
+  const overlay = $('downloadOverlay')
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) closeDownloadDialog()
+  })
+  overlay.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeDownloadDialog()
+  })
+  for (const r of document.querySelectorAll<HTMLInputElement>('input[name="downloadFormat"]')) r.addEventListener('change', renderDownloadDialog)
+  $('downloadPickTemplate').addEventListener('click', () => {
+    closeDownloadDialog()
+    ;(window as unknown as { openSettings?: () => void }).openSettings?.()
+  })
+  $('downloadGo').addEventListener('click', () => {
+    const format = (document.querySelector<HTMLInputElement>('input[name="downloadFormat"]:checked')?.value ?? 'stl') as DownloadFormat
+    try {
+      localStorage.setItem(FORMAT_KEY, format)
+    } catch {
+      /* ignore */
+    }
+    closeDownloadDialog()
+    void downloadAs(format)
+  })
 }
 
 /** Millimetres as Bambu Studio writes them: no trailing zeros. */
@@ -947,8 +1104,7 @@ export function startApp(): void {
     const t = (e.target as HTMLElement).closest<HTMLElement>('[data-dl]')
     if (t) void downloadOne(t.dataset.dl!)
   })
-  $('btnDownloadAll').addEventListener('click', () => void downloadAll())
-  $('btnBambu').addEventListener('click', () => void downloadBambuZip())
+  initDownloadDialog()
   initBambuTemplateUi()
 
   lithoBridge.onChange = () => {

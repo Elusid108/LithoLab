@@ -34,6 +34,7 @@ import {
   addColorFromPicker,
   closePaletteManager,
   exportPaletteFile,
+  findPaletteKey,
   initPaletteManager,
   loadStoredPalette,
   openPaletteManager,
@@ -47,6 +48,7 @@ import {
   triggerPaletteImport,
   type PaletteJson,
 } from './palette/paletteManager'
+import { resolveFilament, type FilamentRef } from '../export/filamentCatalog'
 import { DEFAULT_MASKS, defaultMaskUrl } from './data/defaultMasks'
 import { buildOutpaintPrompt, DEFAULT_OUTPAINT_PROMPT, loadHtmlImage, prepareOutpaintRequest } from './ai/outpaint'
 import { flipImage, imageDataToCanvas, imageDataToPngBlob } from './util/imageUtil'
@@ -3231,7 +3233,47 @@ export interface LithoExport {
   /** Base plate thickness: the first layer height. */
   plateThickness: number
   /** One entry per filament slot, in the order the layer STLs are written. */
-  slots: { names: string[]; hexes: string[]; file: string }[]
+  slots: LithoSlot[]
+}
+
+/** One filament slot: the colours loaded into it in swap order, and the real filament behind each. */
+export interface LithoSlot {
+  names: string[]
+  hexes: string[]
+  file: string
+  refs: (FilamentRef | null)[]
+}
+
+function slotsOf(palette: Palette): LithoSlot[] {
+  return palette.hexColorGroupList().map((hexes) => {
+    const names = hexes.map((h) => palette.getColorName(h))
+    const refs = hexes.map((h) => {
+      const key = findPaletteKey(currentPaletteJson, h)
+      return resolveFilament(key ? currentPaletteJson[key] : undefined, h)
+    })
+    return { names, hexes: [...hexes], file: sanitizeFilename(names.join('+')), refs }
+  })
+}
+
+/**
+ * The filament slots the lithophane will export with, without building any mesh. Null until
+ * previews have been generated.
+ */
+export function lithoSlots(): LithoSlot[] | null {
+  if (!state.pixelData) return null
+  try {
+    const gen = buildGenInstructionFromState()
+    gen.destImageWidth = state.pixelData.widthMm
+    gen.destImageHeight = state.pixelData.heightMm
+    const palette = new Palette(JSON.stringify(currentPaletteJson), gen)
+    if (gen.pixelCreationMethod === PixelCreationMethod.FULL && gen.colorNumber !== 0) {
+      palette.restrictFullColors(state.pixelData.rectifiedComposite, gen.colorNumber)
+    }
+    return slotsOf(palette)
+  } catch (e) {
+    console.error(e)
+    return null
+  }
 }
 
 /**
@@ -3311,10 +3353,7 @@ async function buildExportZip(full: boolean): Promise<LithoExport | null> {
       base,
       layerHeight: gen.colorPixelLayerThickness,
       plateThickness: gen.plateThickness,
-      slots: palette.hexColorGroupList().map((hexes) => {
-        const names = hexes.map((h) => palette.getColorName(h))
-        return { names, hexes: [...hexes], file: sanitizeFilename(names.join('+')) }
-      }),
+      slots: slotsOf(palette),
     }
     ui.update(100, 'Done', '')
   } catch (e) {
