@@ -46,6 +46,9 @@ The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-laye
 ## Versioning and changelog
 Every change that ships must bump `version` in `package.json` (shown in the app header) and add a `## vX.Y.Z changes` section below, newest first. Use a patch bump for fixes, a minor bump for new features, and a major bump for breaking changes. `npm version <x.y.z> --no-git-tag-version` updates `package.json` and `package-lock.json` together.
 
+## v3.5.2 changes
+* Fixed the website build. The hosted copy on GitHub Pages had stopped updating after 3.2.0 because the build failed there; it now builds and publishes again, so the site carries everything from 3.3.0 onward.
+
 ## v3.5.1 changes
 * The four buttons at the bottom of the Material Colors dialog (Calibrate from photo, Add Custom Color, Import JSON, Export JSON) now sit on a single row. The dialog is slightly wider to fit them.
 

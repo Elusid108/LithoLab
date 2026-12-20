@@ -1,7 +1,7 @@
 {
   "name": "lithoframe",
   "private": true,
-  "version": "3.5.1",
+  "version": "3.5.2",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
   },
   "devDependencies": {
     "@types/earcut": "^3.0.0",
+    "@types/node": "^20.19.43",
     "@types/three": "^0.170.0",
     "tsx": "^4.20.3",
     "typescript": "~5.9.3",
