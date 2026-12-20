@@ -1,4 +1,5 @@
 import { colorToHSL, hexToColor, type Rgba } from '../util/colorUtil'
+import { openCalibrate } from './calibrate'
 
 export interface PaletteLayerHSL {
   H: number
@@ -30,6 +31,11 @@ let searchTerm = ''
 
 function $(id: string): HTMLElement | null {
   return document.getElementById(id)
+}
+
+/** The live palette accessors, for the other palette screens. */
+export function paletteHooks(): ManagerHooks {
+  return requireHooks()
 }
 
 function requireHooks(): ManagerHooks {
@@ -85,7 +91,7 @@ function filterPaletteWithLayers(palette: PaletteJson): PaletteJson {
   return out
 }
 
-function normalizeHex(hex: string): string {
+export function normalizeHex(hex: string): string {
   return hex.trim().toUpperCase()
 }
 
@@ -238,6 +244,19 @@ function buildTile(hex: string, entry: PaletteEntry): HTMLDivElement {
   tile.style.background = hexCssFromEntry(hex, entry)
   tile.title = `${entry.name ?? hex} (${hex})`
 
+  const cal = document.createElement('button')
+  cal.type = 'button'
+  cal.className = 'tile-cal'
+  cal.title = 'Calibrate this colour from a photo'
+  cal.setAttribute('aria-label', `Calibrate ${entry.name ?? hex} from a photo`)
+  cal.innerHTML =
+    '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path fill="currentColor" d="M20.7 5.6l-2.3-2.3a1 1 0 00-1.4 0l-3.1 3.1-1.9-1.9-1.4 1.4 1.4 1.4L3 16.3V21h4.7l9-9 1.4 1.4 1.4-1.4-1.9-1.9 3.1-3.1a1 1 0 000-1.4zM6.9 19H5v-1.9l8.1-8.1 1.9 1.9L6.9 19z"/></svg>'
+  cal.addEventListener('click', (e) => {
+    e.stopPropagation()
+    openCalibrate(hex)
+  })
+  tile.appendChild(cal)
+
   const isBase = normalizeHex(hex) === WHITE_HEX
   if (isBase) {
     const label = document.createElement('span')
@@ -277,6 +296,11 @@ export function togglePaletteEntry(hex: string, active: boolean): void {
   savePalette(palette)
   h.onChange()
   renderPaletteManager()
+}
+
+/** The palette's own key for a hex code, whatever its letter case. */
+export function findPaletteKey(palette: PaletteJson, hex: string): string | undefined {
+  return findKey(palette, hex)
 }
 
 function findKey(palette: PaletteJson, hex: string): string | undefined {

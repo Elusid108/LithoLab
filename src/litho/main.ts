@@ -16,6 +16,7 @@ import {
 } from './genInstruction'
 import { buildPreviewAndStlImages, type PreviewProgressEvent } from './generator/plateGenerator'
 import type { StlProgress } from './stl/stlMaker'
+import { closeCalibrate, openCalibrate } from './palette/calibrate'
 import { Palette } from './palette/palette'
 import {
   classifyPolygonLoops,
@@ -3548,6 +3549,8 @@ function init(): void {
     autoNameLithophaneFromPhoto,
     openPaletteManager,
     closePaletteManager,
+    openCalibrate: () => openCalibrate(),
+    closeCalibrate,
     showPaletteMainView,
     showPalettePickerView,
     showPaletteCustomView,

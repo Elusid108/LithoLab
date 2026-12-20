@@ -84,6 +84,72 @@
       </div>
     </div>
 
+    <!-- Calibrate from photo: sample each printed layer of a colour from a swatch photo -->
+    <div id="calibrateOverlay">
+      <div class="cal-box">
+        <div class="palette-header">
+          <h3 class="palette-title">CALIBRATE FROM PHOTO</h3>
+          <button type="button" class="palette-close" onclick="closeCalibrate()" title="Close">&times;</button>
+        </div>
+        <div class="cal-body">
+          <section class="cal-photo">
+            <div class="cal-toolbar">
+              <button type="button" id="calUpload" class="palette-action-btn">Upload photo</button>
+              <label class="cal-inline" for="calBoxSize">Eyedropper
+                <select id="calBoxSize" class="text-input">
+                  <option value="32">32 &times; 32</option>
+                  <option value="64">64 &times; 64</option>
+                  <option value="128">128 &times; 128</option>
+                  <option value="256">256 &times; 256</option>
+                </select>
+              </label>
+            </div>
+            <div id="calViewport" class="cal-viewport">
+              <canvas id="calCanvas" hidden></canvas>
+              <p id="calEmpty" class="cal-empty">Drop a photo of your printed colour swatches here, or click Upload photo.</p>
+              <div id="calBox" class="cal-eyedropper-box" hidden></div>
+              <div id="calPreview" class="cal-eyedropper-preview" hidden>
+                <span id="calPreviewSwatch" class="cal-preview-swatch"></span>
+                <span id="calPreviewValue"></span>
+              </div>
+            </div>
+            <div class="cal-nav">
+              <button type="button" id="calPrev" class="cal-nav-btn" title="Previous photo" disabled>&lsaquo;</button>
+              <div id="calThumbs" class="cal-thumbs"></div>
+              <button type="button" id="calNext" class="cal-nav-btn" title="Next photo" disabled>&rsaquo;</button>
+            </div>
+            <input type="file" id="calFile" accept="image/*" multiple hidden />
+          </section>
+          <section class="cal-side">
+            <label class="cal-field" for="calColor">Colour
+              <select id="calColor" class="text-input"></select>
+            </label>
+            <label class="cal-field" for="calName">Name
+              <input type="text" id="calName" class="text-input" placeholder="Cyan [PLA Basic]" />
+            </label>
+            <div class="cal-field-row">
+              <label class="cal-field" for="calHex">Base colour
+                <input type="text" id="calHex" class="text-input" placeholder="#RRGGBB" maxlength="7" />
+              </label>
+              <label class="cal-field" for="calLayers">Layers
+                <input type="number" id="calLayers" class="text-input" min="1" max="20" step="1" />
+              </label>
+            </div>
+            <div class="cal-rows-head">
+              <span>Printed layers, thinnest first</span>
+              <span id="calBadge" class="cal-badge"></span>
+            </div>
+            <div id="calRows" class="cal-rows"></div>
+            <p id="calMessage" class="cal-message" role="status"></p>
+            <div class="palette-footer-actions">
+              <button type="button" class="palette-action-btn subtle" onclick="closeCalibrate()">Close</button>
+              <button type="button" id="calSave" class="palette-action-btn primary">Save colour</button>
+            </div>
+          </section>
+        </div>
+      </div>
+    </div>
+
     <!-- Settings Overlay -->
     <div id="settingsOverlay">
       <div class="prompt-box">
@@ -169,9 +235,10 @@
             <h3 class="palette-title">MATERIAL COLORS</h3>
             <button type="button" class="palette-close" onclick="closePaletteManager()" title="Close">&times;</button>
           </div>
-          <p class="palette-help">Hover a tile to remove. Click + to add another color.</p>
+          <p class="palette-help">Hover a tile to remove or calibrate it. Click + to add another color.</p>
           <div id="materialTilesGrid" class="material-tiles-grid"></div>
           <div class="palette-footer-actions">
+            <button type="button" class="palette-action-btn" onclick="openCalibrate()">Calibrate from photo</button>
             <button type="button" class="palette-action-btn" onclick="showPaletteCustomView()">Add Custom Color</button>
             <button type="button" class="palette-action-btn subtle" onclick="triggerPaletteImport()">Import JSON</button>
             <button type="button" class="palette-action-btn subtle" onclick="exportPaletteFile()">Export JSON</button>

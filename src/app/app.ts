@@ -701,8 +701,9 @@ function viewsFor(id: LayerId): [StageView, string][] {
     ['exploded', 'Exploded'],
     ['solo', 'Only this layer'],
   ]
-  if (id === 'litho') return [['editor', 'Editor'], ...base]
-  if (id === 'panel' || id === 'glass') return [['laser', 'Laser file'], ...base]
+  // The three 3D views come first on every layer; the layer's own view is last.
+  if (id === 'litho') return [...base, ['editor', 'Editor']]
+  if (id === 'panel' || id === 'glass') return [...base, ['laser', 'Laser file']]
   if (id === 'frame') return [...base, ['laser', 'Router file']]
   return base
 }

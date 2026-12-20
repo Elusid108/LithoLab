@@ -46,6 +46,14 @@ The bundled `palette/0.05mm_10layer_9 colors.json` includes 9 calibrated 10-laye
 ## Versioning and changelog
 Every change that ships must bump `version` in `package.json` (shown in the app header) and add a `## vX.Y.Z changes` section below, newest first. Use a patch bump for fixes, a minor bump for new features, and a major bump for breaking changes. `npm version <x.y.z> --no-git-tag-version` updates `package.json` and `package-lock.json` together.
 
+## v3.5.0 changes
+* **Calibrate from photo, built in.** The LithoPalletGen calibration tool is now part of LithoLab, so a colour can be calibrated without exporting and importing a palette file. Open the Material Colors dialog and click *Calibrate from photo*, or hover a colour tile and click its eyedropper.
+  1. Upload (or drop) a photo of your printed colour swatches. Several photos can be added and switched between.
+  2. Choose the colour to calibrate, or *New colour…* to add one with a name and base colour.
+  3. Click *Sample* on layer 1 and click its swatch in the photo. The eyedropper averages the area under its box (32 to 256 px) and moves on to the next layer by itself, so a strip is one click per swatch. Right-click or Esc stops it.
+  4. *Save colour* writes the layers straight into your palette. Layers you did not sample keep their current values.
+* **View tabs are in the same order on every layer:** Assembled, Exploded, Only this layer, then the layer's own tab (Editor, Laser file or Router file) last.
+
 ## v3.4.0 changes
 * **Download for Bambu Studio now uses your own template.** LithoLab no longer ships a copy of Bambu Studio's printer, process and filament presets. Instead you choose a template once, in **Settings > Bambu Studio template**:
   1. In Bambu Studio, start a new project and choose the printer, process and filament you print lithophanes with. Add a second filament if you use both PLA Basic and PLA Matte.
